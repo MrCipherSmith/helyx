@@ -105,6 +105,57 @@ export function repliedThisTurn(turn: readonly TranscriptEntry[]): boolean {
   );
 }
 
+/** What a tool_result block says, whether its content is a string or text blocks. */
+function resultText(block: Record<string, unknown>): string {
+  const content = block.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((c) => (c && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : ""))
+    .join("");
+}
+
+/**
+ * Whether the turn answered through the HTTP MCP `reply` and it went out.
+ *
+ * That tool runs in the bot container, out of reach of the status message in
+ * the channel process, so nothing closes the status after it — unlike the
+ * stdio `reply`, which deletes its own. The hook is the only place left to say
+ * the turn is over.
+ *
+ * "Went out" is read from the tool's own result: a refused or failed reply is
+ * an answer the operator never got, and closing the status over it would hide
+ * that. No result in the transcript (the hook fired before it was written) is
+ * treated the same way: leaving the status open is the old behaviour, closing
+ * it on a guess is not.
+ */
+export function httpReplyDelivered(turn: readonly TranscriptEntry[]): boolean {
+  const sent = new Set<string>();
+  for (const entry of turn) {
+    if (entry.type !== "assistant") continue;
+    for (const b of blocks(entry)) {
+      if (b.type === "tool_use" && typeof b.id === "string" && typeof b.name === "string" && /(^|__)helyx__reply$/.test(b.name)) {
+        sent.add(b.id);
+      }
+    }
+  }
+  if (!sent.size) return false;
+  for (const entry of turn) {
+    if (entry.type !== "user") continue;
+    for (const b of blocks(entry)) {
+      if (b.type !== "tool_result" || typeof b.tool_use_id !== "string" || !sent.has(b.tool_use_id)) continue;
+      if (b.is_error === true) continue;
+      if (resultText(b).startsWith("Sent to chat")) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether the turn's transcript says the HTTP reply delivered; see {@link httpReplyDelivered}. */
+export function httpReplyDeliveredIn(transcript: string): boolean {
+  return httpReplyDelivered(lastTurn(parseTranscript(transcript)));
+}
+
 /** The last thing the session actually said, or nothing if it only used tools. */
 export function finalAssistantText(turn: readonly TranscriptEntry[]): string | null {
   for (let i = turn.length - 1; i >= 0; i--) {
