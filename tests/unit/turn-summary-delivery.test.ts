@@ -28,6 +28,13 @@ const said = (text: string) =>
   line({ type: "assistant", message: { content: [{ type: "text", text }] } });
 const used = (name: string) =>
   line({ type: "assistant", message: { content: [{ type: "tool_use", name, input: {} }] } });
+const call = (name: string, id: string) =>
+  line({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input: {} }] } });
+const answered = (id: string, text: string, isError = false) =>
+  line({
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: id, content: text, ...(isError ? { is_error: true } : {}) }] },
+  });
 
 interface Sent {
   token: string;
@@ -144,6 +151,63 @@ describe("delivering the summary", () => {
     });
 
     await deliverTurnSummary("/tmp/t.jsonl", PROJECT, deps);
+
+    expect(db.count("pg_notify")).toBe(0);
+  });
+
+  test("a turn answered through the HTTP reply closes the status and sends nothing", async () => {
+    // That reply runs in the container and cannot reach the status message in
+    // the channel process. Without this the status stayed open behind a
+    // delivered answer and held the operator's next messages.
+    const spoken: string[] = [];
+    const { deps, sent, db } = harness({
+      transcript: [
+        operator("go"),
+        call("mcp__helyx__reply", "r1"),
+        answered("r1", `Sent to chat ${FORUM}`),
+        said("done"),
+      ].join("\n"),
+    });
+    deps.now = () => 1_700_000_000_000;
+    deps.speak = (_t, _c, text) => void spoken.push(text);
+
+    await deliverTurnSummary("/tmp/t.jsonl", PROJECT, deps);
+
+    expect(db.matching("pg_notify")[0]?.values).toEqual(["turn_closed_7", `${FORUM}:1700000000000`]);
+    expect(sent).toEqual([]);
+    expect(spoken).toEqual([]);
+  });
+
+  test("an HTTP reply that was refused leaves the status open", async () => {
+    const { deps, sent, db } = harness({
+      transcript: [
+        operator("go"),
+        call("mcp__helyx__reply", "r1"),
+        answered("r1", "reply: not sent — no topic for this connection"),
+      ].join("\n"),
+    });
+
+    await deliverTurnSummary("/tmp/t.jsonl", PROJECT, deps);
+
+    expect(db.count("pg_notify")).toBe(0);
+    expect(sent).toEqual([]);
+  });
+
+  test("an HTTP reply with no result yet leaves the status open", async () => {
+    const { deps, db } = harness({ transcript: [operator("go"), call("mcp__helyx__reply", "r1")].join("\n") });
+
+    await deliverTurnSummary("/tmp/t.jsonl", PROJECT, deps);
+
+    expect(db.count("pg_notify")).toBe(0);
+  });
+
+  test("a delivered HTTP reply with no session to close for notifies nobody", async () => {
+    const { deps, db } = harness({
+      transcript: [operator("go"), call("mcp__helyx__reply", "r1"), answered("r1", "Sent to chat 1")].join("\n"),
+    });
+    db.program("FROM sessions s", { rows: [] });
+
+    await deliverTurnSummary("/tmp/t.jsonl", "/somewhere/else", deps);
 
     expect(db.count("pg_notify")).toBe(0);
   });

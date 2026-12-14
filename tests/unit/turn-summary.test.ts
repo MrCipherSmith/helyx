@@ -14,6 +14,8 @@ import {
   parseTranscript,
   lastTurn,
   repliedThisTurn,
+  httpReplyDelivered,
+  httpReplyDeliveredIn,
   finalAssistantText,
   isOperatorMessage,
   FORWARDED_MARKER,
@@ -193,5 +195,72 @@ describe("the message always fits and is well-formed", () => {
     // The other side of the bound: the summary exists to be read whole.
     const real = "Заход 019 закрыт: PR #55 смерджен, 1039 тестов, health 68.";
     expect(forwarded(transcript(operator("go"), said(real)))).toContain(real);
+  });
+});
+
+/** A tool_use with an id, and the tool_result that answers it. */
+const call = (name: string, id: string) =>
+  line({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input: {} }] } });
+const answered = (id: string, content: unknown, isError?: boolean) =>
+  line({
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] },
+  });
+
+describe("whether the HTTP reply went out", () => {
+  const delivered = (...lines: string[]) => httpReplyDeliveredIn(transcript(...lines));
+
+  test("a reply whose result says it was sent", () => {
+    expect(delivered(operator("go"), call("mcp__helyx__reply", "r1"), answered("r1", "Sent to chat -100777"))).toBe(true);
+  });
+
+  test("a result given as text blocks reads the same", () => {
+    expect(
+      delivered(operator("go"), call("mcp__helyx__reply", "r1"), answered("r1", [{ type: "text", text: "Sent to chat -100777" }])),
+    ).toBe(true);
+  });
+
+  test("a refusal is not delivery", () => {
+    expect(
+      delivered(operator("go"), call("mcp__helyx__reply", "r1"), answered("r1", "reply: not sent — no topic for this connection")),
+    ).toBe(false);
+  });
+
+  test("an error result is not delivery, whatever it says", () => {
+    expect(delivered(operator("go"), call("mcp__helyx__reply", "r1"), answered("r1", "Sent to chat 1", true))).toBe(false);
+  });
+
+  test("no result at all is not delivery", () => {
+    expect(delivered(operator("go"), call("mcp__helyx__reply", "r1"))).toBe(false);
+  });
+
+  test("a result for some other call does not count", () => {
+    expect(delivered(operator("go"), call("mcp__helyx__reply", "r1"), answered("r2", "Sent to chat 1"))).toBe(false);
+  });
+
+  test("the stdio reply is not the HTTP reply", () => {
+    // It closes its own status; matching it here would close twice.
+    expect(
+      delivered(operator("go"), call("mcp__helyx-channel__reply", "r1"), answered("r1", "Sent to chat 1")),
+    ).toBe(false);
+  });
+
+  test("a reply in an earlier turn does not count", () => {
+    expect(
+      delivered(
+        operator("first"),
+        call("mcp__helyx__reply", "r1"),
+        answered("r1", "Sent to chat 1"),
+        operator("second"),
+        said("unsent"),
+      ),
+    ).toBe(false);
+  });
+
+  test("works on already-parsed turns", () => {
+    const turn = lastTurn(
+      parseTranscript(transcript(operator("go"), call("mcp__helyx__reply", "r1"), answered("r1", "Sent to chat 1"))),
+    );
+    expect(httpReplyDelivered(turn)).toBe(true);
   });
 });
