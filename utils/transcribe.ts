@@ -1,5 +1,6 @@
 import { recordTranscription } from "./stats.ts";
 import { CONFIG } from "../config.ts";
+import { transcribeResidentGiga } from "./giga-asr.ts";
 
 const GROQ_API_KEY = CONFIG.GROQ_API_KEY;
 const WHISPER_URL = CONFIG.WHISPER_URL;
@@ -21,6 +22,37 @@ export interface TranscribeContext {
   sessionId?: number | null;
   chatId?: string | null;
   audioDurationSec?: number | null;
+}
+
+/** Transcribe with GigaAM (Sber) through a local kesha-engine process. */
+export async function transcribeGiga(
+  audioBuffer: ArrayBuffer,
+  fileName: string,
+  _mimeType: string,
+): Promise<string | null> {
+  const engine = CONFIG.GIGA_ASR_ENGINE;
+  if (!engine) return null;
+  const ext = /\.([A-Za-z0-9]{1,5})$/.exec(fileName)?.[1]?.toLowerCase() ?? "ogg";
+  const tmp = `/tmp/giga-asr-${Date.now()}-${crypto.randomUUID()}.${ext}`;
+  await Bun.write(tmp, audioBuffer);
+  try {
+    const env: Record<string, string | undefined> = { ...process.env };
+    if (CONFIG.GIGA_ASR_CACHE_DIR) env.KESHA_CACHE_DIR = CONFIG.GIGA_ASR_CACHE_DIR;
+    // `--asr auto` is what selects GigaAM for Russian; without it the engine
+    // answers with Parakeet.
+    const proc = Bun.spawn([engine, "transcribe", "--asr", "auto", tmp], {
+      env,
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const timer = setTimeout(() => proc.kill(), CONFIG.GIGA_ASR_TIMEOUT_MS);
+    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    clearTimeout(timer);
+    if (code !== 0) throw new Error(`GigaAM engine exited ${code}`);
+    return out.trim() || null;
+  } finally {
+    import("fs").then(({ unlink }) => unlink(tmp, () => {})).catch(() => {});
+  }
 }
 
 /** Transcribe via Groq whisper-large-v3 API (primary) */
@@ -105,6 +137,69 @@ export async function transcribe(
   mimeType: string,
   ctx?: TranscribeContext,
 ): Promise<string | null> {
+  // Resident GigaAM-v4 first (model in memory, unloaded when idle); any failure
+  // falls through to the per-message engine, then Groq and Whisper.
+  if (CONFIG.GIGA_ASR_MODEL_DIR) {
+    const residentStart = Date.now();
+    try {
+      const result = await transcribeResidentGiga(audioBuffer, fileName, mimeType);
+      if (result) {
+        console.error(`[transcribe] GigaAM resident OK`);
+        recordTranscription({
+          sessionId: ctx?.sessionId,
+          chatId: ctx?.chatId,
+          provider: "giga",
+          durationMs: Date.now() - residentStart,
+          audioDurationSec: ctx?.audioDurationSec,
+          status: "success",
+        });
+        return result;
+      }
+    } catch (err: any) {
+      console.error(`[transcribe] GigaAM resident failed:`, err);
+      recordTranscription({
+        sessionId: ctx?.sessionId,
+        chatId: ctx?.chatId,
+        provider: "giga",
+        durationMs: Date.now() - residentStart,
+        audioDurationSec: ctx?.audioDurationSec,
+        status: "error",
+        errorMessage: err?.message ?? String(err),
+      });
+    }
+  }
+
+  // GigaAM through a per-message engine process when configured; any failure falls through.
+  if (CONFIG.GIGA_ASR_ENGINE) {
+    const gigaStart = Date.now();
+    try {
+      const result = await transcribeGiga(audioBuffer, fileName, mimeType);
+      if (result) {
+        console.error(`[transcribe] GigaAM OK`);
+        recordTranscription({
+          sessionId: ctx?.sessionId,
+          chatId: ctx?.chatId,
+          provider: "giga",
+          durationMs: Date.now() - gigaStart,
+          audioDurationSec: ctx?.audioDurationSec,
+          status: "success",
+        });
+        return result;
+      }
+    } catch (err: any) {
+      console.error(`[transcribe] GigaAM failed:`, err);
+      recordTranscription({
+        sessionId: ctx?.sessionId,
+        chatId: ctx?.chatId,
+        provider: "giga",
+        durationMs: Date.now() - gigaStart,
+        audioDurationSec: ctx?.audioDurationSec,
+        status: "error",
+        errorMessage: err?.message ?? String(err),
+      });
+    }
+  }
+
   // Try Groq
   const groqStart = Date.now();
   try {

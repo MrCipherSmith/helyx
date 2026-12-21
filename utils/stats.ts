@@ -36,7 +36,7 @@ export async function recordApiRequest(stat: ApiRequestStat): Promise<void> {
 export interface TranscriptionStat {
   sessionId?: number | null;
   chatId?: string | null;
-  provider: string; // "groq" | "whisper"
+  provider: string; // "giga" | "groq" | "whisper"
   durationMs: number;
   audioDurationSec?: number | null;
   status: "success" | "error";

@@ -428,6 +428,41 @@ async function synthesizePiper(text: string, isRussian = true): Promise<Buffer |
   }
 }
 
+/**
+ * Synthesize Russian speech with GigaEdge (Sber) through a local kesha-engine.
+ * Returns an Ogg/Opus buffer, which Telegram plays as a voice note, or null on
+ * any failure — the caller falls through to Piper. The engine is a short-lived
+ * process (models load per call), so a hung run is killed at GIGA_TIMEOUT_MS.
+ */
+async function synthesizeGiga(text: string): Promise<Buffer | null> {
+  const engine = CONFIG.GIGA_ENGINE;
+  if (!engine) return null;
+  const tmpFile = `/tmp/giga-tts-${Date.now()}-${crypto.randomUUID()}.ogg`;
+  try {
+    const env: Record<string, string | undefined> = { ...process.env };
+    if (CONFIG.GIGA_CACHE_DIR) env.KESHA_CACHE_DIR = CONFIG.GIGA_CACHE_DIR;
+    const proc = Bun.spawn(
+      [engine, "say", "--voice", CONFIG.GIGA_VOICE, "--format", "ogg-opus", "--out", tmpFile],
+      { env, stdin: new TextEncoder().encode(text.slice(0, 3000)), stdout: "ignore", stderr: "ignore" },
+    );
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; proc.kill(); }, CONFIG.GIGA_TIMEOUT_MS);
+    const code = await proc.exited;
+    clearTimeout(timer);
+    if (timedOut || code !== 0) {
+      channelLogger.warn({ code, timedOut }, "tts: GigaEdge failed, falling through");
+      return null;
+    }
+    const buf = Buffer.from(await Bun.file(tmpFile).arrayBuffer());
+    return buf.length > 0 ? buf : null;
+  } catch (err) {
+    channelLogger.error({ err }, "tts: GigaEdge error");
+    return null;
+  } finally {
+    import("fs").then(({ unlink }) => unlink(tmpFile, () => {})).catch(() => {});
+  }
+}
+
 /** Synthesize via Kokoro local TTS (English only). Returns WAV buffer. */
 async function synthesizeKokoro(text: string): Promise<Buffer | null> {
   try {
@@ -445,6 +480,7 @@ async function synthesizeKokoro(text: string): Promise<Buffer | null> {
  * Convert text to speech.
  * Provider selection via TTS_PROVIDER env var:
  *   "auto"   — Piper → Yandex, then no voice (Russian — Groq is English-only), Piper → Kokoro → Groq (English)
+ *   "giga"   — GigaEdge (Sber) first for Russian, needs GIGA_ENGINE; then the auto chain
  *   "piper"  — local Piper only (Russian, offline)
  *   "yandex" — Yandex SpeechKit only (Russian, best quality)
  *   "kokoro" — local Kokoro only (English, offline)
@@ -453,7 +489,7 @@ async function synthesizeKokoro(text: string): Promise<Buffer | null> {
  *   "none"   — TTS disabled
  * Returns audio buffer + format ('mp3' | 'wav') or null on failure/disabled.
  */
-export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3" | "wav" } | null> {
+export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3" | "wav" | "ogg" } | null> {
   const stripped = stripMarkdown(text);
   if (stripped.length < 10) return null;
 
@@ -498,7 +534,7 @@ export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3
     normalizedPreview: clean.slice(0, 150),
   }, "tts: synthesizing");
 
-  const wrap = (buf: Buffer | null, fmt: "mp3" | "wav") => buf ? { buf, fmt } : null;
+  const wrap = (buf: Buffer | null, fmt: "mp3" | "wav" | "ogg") => buf ? { buf, fmt } : null;
 
   // E1 — the external boundary. Before the reply text leaves for a remote
   // synthesiser (Yandex/Groq/OpenAI — services the operator does not control) it
@@ -508,7 +544,7 @@ export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3
   // crossing and are never gated.
   const boundary = await guardOutbound(clean, "E1-remote-tts");
   const remoteAllowed = boundary.cross;
-  const piperSubstitute = async (): Promise<{ buf: Buffer; fmt: "mp3" | "wav" } | null> => {
+  const piperSubstitute = async (): Promise<{ buf: Buffer; fmt: "mp3" | "wav" | "ogg" } | null> => {
     channelLogger.warn(
       { crossing: "E1-remote-tts", reason: boundary.reason },
       "tts: external boundary withheld remote synthesis, substituting local piper",
@@ -555,6 +591,13 @@ export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3
   // provider that is first is paid for on every spoken reply. It stays in the
   // chain — Piper going quiet is exactly when the better voice is wanted.
   if (isRussian) {
+    if (CONFIG.GIGA_ENGINE) {
+      const buf = await synthesizeGiga(clean);
+      if (buf) {
+        channelLogger.info({ voice: CONFIG.GIGA_VOICE }, "tts: provider=giga");
+        return { buf, fmt: "ogg" };
+      }
+    }
     try {
       const buf = await synthesizePiper(clean, true);
       if (buf) {
@@ -631,6 +674,10 @@ export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3
   }
 }
 
+function voiceFilename(fmt: "mp3" | "wav" | "ogg"): string {
+  return fmt === "mp3" ? "voice.mp3" : fmt === "ogg" ? "voice.ogg" : "voice.wav";
+}
+
 /**
  * Fire-and-forget: if text qualifies for voice, generate TTS and send
  * as a Telegram voice message (MP3). Does not block the caller.
@@ -648,7 +695,7 @@ export function maybeAttachVoice(
   synthesize(text)
     .then((result) => {
       if (!result) return;
-      const filename = result.fmt === "mp3" ? "voice.mp3" : "voice.wav";
+      const filename = voiceFilename(result.fmt);
       return bot.api.sendVoice(Number(chatId), new InputFile(result.buf, filename), opts);
     })
     .catch((err) => channelLogger.error({ err }, "tts: failed to send voice"));
@@ -688,8 +735,8 @@ export async function sendOneVoice(
       return;
     }
     const { buf, fmt } = result;
-    const mimeType = fmt === "mp3" ? "audio/mpeg" : "audio/wav";
-    const filename = fmt === "mp3" ? "voice.mp3" : "voice.wav";
+    const mimeType = fmt === "mp3" ? "audio/mpeg" : fmt === "ogg" ? "audio/ogg" : "audio/wav";
+    const filename = voiceFilename(fmt);
     const form = new FormData();
     form.append("chat_id", String(chatId));
     form.append("voice", new Blob([buf.buffer as ArrayBuffer], { type: mimeType }), filename);

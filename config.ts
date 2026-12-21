@@ -97,14 +97,34 @@ const EnvSchema = z.object({
   // "kokoro" — local Kokoro only
   // "openai" — OpenAI TTS only
   // "groq"   — Groq Orpheus only (English)
+  // "giga"   — GigaEdge (Sber) Russian voice first, then the auto chain
   // "none"   — TTS disabled
-  TTS_PROVIDER: z.enum(["auto", "piper", "yandex", "kokoro", "openai", "groq", "none"]).default("auto"),
+  TTS_PROVIDER: z.enum(["auto", "piper", "yandex", "kokoro", "openai", "groq", "giga", "none"]).default("auto"),
 
   // Yandex SpeechKit TTS
   YANDEX_API_KEY: z.string().default(""),
   YANDEX_FOLDER_ID: z.string().default(""),
   YANDEX_VOICE: z.string().default("alena"),
   YANDEX_LANG: z.string().default("ru-RU"),
+
+  // GigaEdge (Sber) Russian TTS through a local kesha-engine binary.
+  // Off while GIGA_ENGINE is empty; with it set, "auto" tries it before Piper for
+  // Russian and any failure falls through to Piper/Yandex as before.
+  GIGA_ENGINE: z.string().default(""),
+  GIGA_CACHE_DIR: z.string().default(""),
+  // ru-giga-m01 (male, default) or ru-giga-f01 (female)
+  GIGA_VOICE: z.enum(["ru-giga-m01", "ru-giga-f01"]).default("ru-giga-m01"),
+  GIGA_TIMEOUT_MS: z.coerce.number().int().min(1000).default(20000),
+  // Resident GigaAM-v4 (sherpa-onnx): directory with encoder/decoder/joiner/tokens.
+  // Loaded on the first voice message, unloaded after GIGA_ASR_IDLE_MINUTES idle.
+  GIGA_ASR_MODEL_DIR: z.string().default(""),
+  GIGA_ASR_IDLE_MINUTES: z.coerce.number().min(1).default(15),
+  GIGA_ASR_THREADS: z.coerce.number().int().min(1).max(16).default(4),
+  // Fallback: GigaAM through a kesha-engine process run per message (the container
+  // sees the host's engine under /host-projects). Empty GIGA_ASR_ENGINE = off.
+  GIGA_ASR_ENGINE: z.string().default(""),
+  GIGA_ASR_CACHE_DIR: z.string().default(""),
+  GIGA_ASR_TIMEOUT_MS: z.coerce.number().int().min(1000).default(60000),
 
   // Kokoro local TTS
   KOKORO_DTYPE: z.enum(["q4", "q8", "fp16", "fp32"]).default("q8"),
@@ -258,6 +278,16 @@ export const CONFIG = {
   YANDEX_FOLDER_ID: env.YANDEX_FOLDER_ID,
   YANDEX_VOICE: env.YANDEX_VOICE,
   YANDEX_LANG: env.YANDEX_LANG,
+  GIGA_ENGINE: env.GIGA_ENGINE,
+  GIGA_CACHE_DIR: env.GIGA_CACHE_DIR,
+  GIGA_VOICE: env.GIGA_VOICE,
+  GIGA_TIMEOUT_MS: env.GIGA_TIMEOUT_MS,
+  GIGA_ASR_MODEL_DIR: env.GIGA_ASR_MODEL_DIR,
+  GIGA_ASR_IDLE_MINUTES: env.GIGA_ASR_IDLE_MINUTES,
+  GIGA_ASR_THREADS: env.GIGA_ASR_THREADS,
+  GIGA_ASR_ENGINE: env.GIGA_ASR_ENGINE,
+  GIGA_ASR_CACHE_DIR: env.GIGA_ASR_CACHE_DIR,
+  GIGA_ASR_TIMEOUT_MS: env.GIGA_ASR_TIMEOUT_MS,
   KOKORO_DTYPE: env.KOKORO_DTYPE,
   KOKORO_VOICE: env.KOKORO_VOICE,
 
