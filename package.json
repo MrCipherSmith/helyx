@@ -27,6 +27,7 @@
     "test:coverage": "bun test --coverage --coverage-reporter=text --coverage-reporter=lcov tests/unit/ && bun scripts/coverage-summary.ts",
     "health": "bun run test:coverage && keryx test run && keryx health run",
     "dupes": "bun scripts/find-duplicate-definitions.ts",
+    "research:export": "bun scripts/research-export.ts",
     "cleanup:dry-run": "DRY_RUN=true bun cleanup/runner.ts"
   },
   "dependencies": {
@@ -35,8 +36,10 @@
     "@modelcontextprotocol/sdk": "^1.12.1",
     "grammy": "^1.44.0",
     "kokoro-js": "^1.2.1",
+    "ogg-opus-decoder": "^1.7.5",
     "pino": "^10.3.1",
     "postgres": "^3.4.5",
+    "sherpa-onnx-node": "^2.0.4",
     "zod": "^4.3.6"
   },
   "devDependencies": {
