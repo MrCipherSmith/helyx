@@ -228,10 +228,10 @@ async function main() {
 
   poller.start();
 
-  // Renew session lease + last_active every 60s (lease TTL is 3 min, so 60s is safe margin).
+  // Renew session lease + last_active every 20s (lease TTL is 1 min, three heartbeats of margin).
   // If the lease was stolen by a newer channel.ts (e.g. after rapid Stop/Start), exit so
   // only one process polls the session — preventing concurrent duplicate message delivery.
-  const HEARTBEAT_INTERVAL_MS = 60_000;
+  const HEARTBEAT_INTERVAL_MS = 20_000;
   let heartbeatFailCount = 0;
   const heartbeatTimer = setInterval(async () => {
     if (sessionMgr.sessionId === null) return;

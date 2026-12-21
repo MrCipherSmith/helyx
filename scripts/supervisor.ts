@@ -2735,7 +2735,7 @@ export async function checkBotAlive(
  * called dead rather than merely between heartbeats.
  *
  * `channel/session.ts`'s `renewLease()` pushes `lease_expires_at` to
- * `now() + 3 minutes` every 60s while the channel process is alive. A channel
+ * `now() + 1 minute` every 20s while the channel process is alive. A channel
  * killed without a graceful shutdown — the 2026-09-29 incident: the kernel's
  * *global* OOM killer picked keryx's `bun` process (10.9GB anon-rss, the
  * largest on the whole host at that moment, `constraint=CONSTRAINT_NONE` —
@@ -2755,7 +2755,7 @@ export async function checkBotAlive(
  * last legitimate renewal can leave `lease_expires_at` a few seconds behind by
  * the time this loop's query runs.
  */
-const CHANNEL_STALE_GRACE_MS = 60_000;
+const CHANNEL_STALE_GRACE_MS = 20_000;
 
 export async function checkChannelHeartbeat(sql: postgres.Sql, runShell?: RunShell): Promise<void> {
   try {
