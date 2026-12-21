@@ -57,7 +57,7 @@
 - **`enqueueRestart()`** — single idempotent entry point for all `proj_start` commands; double-press returns "⏳ уже в очереди"
 - **`forwardStuckMessages`** — callable per-project from supervisor-actions callback `sup:force_deliver`
 - **Alert auto-resolution** — alert message edited to ✅ after two consecutive clean ticks (60 s); inline keyboard cleared automatically
-- **`run-cli.sh` restart cap** — escalates to Telegram after `MAX_RESTARTS_IN_WINDOW` (default 3) restarts in `RESTART_WINDOW_SECONDS` (default 300 s); writes marker file + exits loop
+- **`run-cli.sh` restart cap** — escalates to Telegram after `MAX_RESTARTS_IN_WINDOW` (default 10) restarts in `RESTART_WINDOW_SECONDS` (default 300 s); writes marker file + exits loop
 - **tmux Audit Daemon** (`scripts/tmux-session-logger.ts`) — structured JSONL log of all session/window lifecycle events; periodic snapshots; `--query` CLI for post-mortem; started by `admin-daemon`
 
 ### v1.49.0 — Supervisor Overhaul

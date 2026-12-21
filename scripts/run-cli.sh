@@ -62,7 +62,7 @@ if [ -n "$_provider_env" ]; then
   echo "[run-cli] Provider config applied: ${ANTHROPIC_BASE_URL:-anthropic default}${ANTHROPIC_MODEL:+ · $ANTHROPIC_MODEL}"
 fi
 
-MAX_RESTARTS_IN_WINDOW="${MAX_RESTARTS_IN_WINDOW:-3}"
+MAX_RESTARTS_IN_WINDOW="${MAX_RESTARTS_IN_WINDOW:-10}"
 RESTART_WINDOW_SECONDS="${RESTART_WINDOW_SECONDS:-300}"
 PROJECT_NAME="$(basename "${PROJECT_DIR:-$(pwd)}")"
 STATE_FILE="/tmp/helyx-restart-${PROJECT_NAME}.state"

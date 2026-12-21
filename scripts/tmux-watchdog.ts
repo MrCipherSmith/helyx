@@ -49,13 +49,13 @@ const POLL_INTERVAL_MS   = 5_000;
 const TMUX_SESSION       = "bots";
 const TELEGRAM_API       = "https://api.telegram.org";
 
-// last_active is renewed every 60 s by the channel lease; alert if 2.5× stale
-const STALL_THRESHOLD_MS = 150_000; // 2.5 min
+// last_active is renewed every 20 s by the channel lease; alert if 2.5× stale
+const STALL_THRESHOLD_MS = 50_000; // 50 s
 
 // Genuinely idle, not stuck: no new message queued for this session in this
 // long, checked against message_queue rather than last_active — last_active
 // is the lease heartbeat (channel/session.ts's renewLease), renewed every
-// ~60s purely by the process being alive, so it never goes stale on its own
+// ~20s purely by the process being alive, so it never goes stale on its own
 // and cannot tell "idle" from "busy". A stuck/wedged session is STALL_*'s
 // job, not this one's.
 const IDLE_THRESHOLD_MS = 2 * 60 * 60_000; // 2 hours

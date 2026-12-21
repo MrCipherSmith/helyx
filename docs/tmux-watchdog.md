@@ -81,9 +81,9 @@ The **Always** action writes the tool name to `settings.local.json` (via `callba
 
 ### 2. Stall detection
 
-Trigger: spinner line (`·`, `✶`, or `✻`) visible **and** `last_active < NOW() - 2.5 min`.
+Trigger: spinner line (`·`, `✶`, or `✻`) visible **and** `last_active < NOW() - 50 s`.
 
-`last_active` is renewed every ~60 s by the channel lease renewal in `channel/index.ts`. If it goes stale for 2.5 min while a spinner is visible, the MCP channel is hung.
+`last_active` is renewed every ~20 s by the channel lease renewal in `channel/index.ts`. If it goes stale for 50 s while a spinner is visible, the MCP channel is hung.
 
 Alert includes **[⚡ Interrupt]** button — sends `tmux send-keys Escape` followed by auto-confirm if Claude shows a confirmation prompt.
 
