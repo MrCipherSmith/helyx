@@ -1,12 +1,12 @@
-// Tests for the shared skill_view handler — Phase C extends Phase A's tests:
-// B-06 (path traversal), FR-A-10 fast-path log, FR-C-6 lazy on-disk write,
-// FR-C-7 use_count increment.
+// Tests for the shared skill_view handler: path traversal (B-06), when a shell
+// expansion is logged (FR-A-10), and that a database skill never runs anything.
 //
 // The hand-rolled FakeSql this file used to carry now lives in
 // tests/fixtures/fake-sql.ts, shared with the permission-lifecycle tests.
 
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleSkillView } from "../../utils/skill-handlers.ts";
@@ -122,27 +122,32 @@ describe("handleSkillView — fast-path log policy (FR-A-10)", () => {
   });
 });
 
-describe("handleSkillView — agent-created skill on-disk write (FR-C-6)", () => {
-  test("writes SKILL.md atomically on first read, increments use_count", async () => {
-    const db = makeDb([
-      { name: "agent-x", description: "Use when test", body: "# agent body, no tokens" },
-    ]);
+describe("handleSkillView — skills stored in the database", () => {
+  test("an inline command is returned as text and never run", async () => {
+    const marker = join(testDir, "ran");
+    const body = `Before !\`touch ${marker}\` after`;
+    const db = makeDb([{ name: "agent-x", description: "Use when test", body }]);
 
-    const result = await handleSkillView("agent-x", ctx(db));
-    expect(JSON.parse(result).name).toBe("agent-x");
-    expect(db.count("UPDATE agent_created_skills")).toBe(1); // FR-C-7
+    const result = JSON.parse(await handleSkillView("agent-x", ctx(db)));
 
-    // FR-C-6: file materialized under agent-created/<name>/SKILL.md
-    const filePath = join(testDir, "agent-created", "agent-x", "SKILL.md");
-    const fileStat = await stat(filePath);
-    expect(fileStat.size).toBeGreaterThan(0);
-    const content = await Bun.file(filePath).text();
-    expect(content).toBe("# agent body, no tokens");
+    expect(result.body).toBe(body);
+    expect(existsSync(marker)).toBe(false);
+    expect(logRows(db)).toHaveLength(0);
   });
 
-  test("does not log preprocess row when agent body has no tokens (FR-A-10)", async () => {
-    const db = makeDb([{ name: "agent-y", description: "Use when test", body: "no tokens here" }]);
+  test("the body is not written where Claude Code would load it", async () => {
+    const db = makeDb([{ name: "agent-y", description: "Use when test", body: "Now: !`date`" }]);
+
     await handleSkillView("agent-y", ctx(db));
-    expect(logRows(db)).toHaveLength(0);
+
+    expect(existsSync(join(testDir, "agent-created"))).toBe(false);
+  });
+
+  test("use is still counted", async () => {
+    const db = makeDb([{ name: "agent-z", description: "Use when test", body: "no tokens" }]);
+
+    await handleSkillView("agent-z", ctx(db));
+
+    expect(db.count("UPDATE agent_created_skills")).toBe(1);
   });
 });

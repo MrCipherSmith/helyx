@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### chore: remove or switch off what is not used
+
+**Upgrade with `helyx full-restart`.** The tools below live in both the bot and
+the sessions. No table or saved skill is deleted.
+
+Skills:
+
+- `propose_skill`, `curator_run`, `curator_status` and the weekly curator are
+  gone. Old approval buttons only say so.
+- Loading a skill saved in the database no longer runs its inline shell and no
+  longer writes it to `~/.claude/skills`. Copies written earlier stay there:
+  look in `~/.claude/skills/agent-created/` and delete what you do not want.
+  Skill files you put on disk yourself still have their shell expanded.
+
+Voice:
+
+- `auto` speaks with Piper, then Yandex for Russian. **English without a Piper
+  voice is no longer spoken**; it used to fall back to Kokoro and Groq. Kokoro,
+  Groq and OpenAI still work when named in `TTS_PROVIDER`.
+- Replies are no longer rewritten by Groq or OpenRouter before they are spoken.
+  `TTS_LLM_NORMALIZE=true` brings that back.
+
+Dashboard and setup:
+
+- The desktop dashboard is hidden. `ENABLE_DESKTOP_DASHBOARD=true` brings it
+  back. The Mini App and the API are unchanged, so this is not a security
+  control.
+- Setup no longer requires an LLM key, and offers only Piper and Yandex voices.
+- `.metaproject` stays out of the Docker image.
+
 ### fix: keep text on this machine until it is meant to leave
 
 - A voice reply is checked for secrets before Groq or OpenRouter rewrites it for

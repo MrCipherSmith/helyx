@@ -20,6 +20,8 @@
 export interface DashboardFacts {
   /** `ENABLE_DASHBOARD` — what the runtime was told to do. */
   enabled: boolean;
+  /** `ENABLE_DESKTOP_DASHBOARD` — whether the desktop pages are served too. */
+  desktopEnabled: boolean;
   /** Does `dashboard/dist` contain anything? */
   dashboardBuilt: boolean;
   /** Does `dashboard/webapp/dist` contain anything? */
@@ -58,13 +60,14 @@ function instruction(missing: string): string {
 export function dashboardReadiness(facts: DashboardFacts): Readiness {
   if (!facts.enabled) return { ok: true, message: "" };
 
-  if (!facts.dashboardBuilt && !facts.webappBuilt) {
+  const desktopMissing = facts.desktopEnabled && !facts.dashboardBuilt;
+  if (desktopMissing && !facts.webappBuilt) {
     return { ok: false, message: instruction("neither the dashboard nor the Mini App is present") };
   }
   if (!facts.webappBuilt) {
     return { ok: false, message: instruction("the Mini App (dashboard/webapp/dist) is empty") };
   }
-  if (!facts.dashboardBuilt) {
+  if (desktopMissing) {
     return { ok: false, message: instruction("the dashboard (dashboard/dist) is empty") };
   }
   return { ok: true, message: "" };

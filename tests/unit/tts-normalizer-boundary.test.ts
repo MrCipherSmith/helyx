@@ -17,7 +17,7 @@ import { installFakeFetch, installNetworkGuard } from "../fixtures/fake-fetch.ts
 const LLM = "/chat/completions";
 const settings = CONFIG as unknown as Record<string, unknown>;
 const realWhich = Bun.which;
-const saved = { path: process.env.PATH, key: settings.OPENROUTER_API_KEY, provider: settings.TTS_PROVIDER, scan: settings.EXTERNAL_BOUNDARY_SCAN_ENABLED };
+const saved = { path: process.env.PATH, key: settings.OPENROUTER_API_KEY, provider: settings.TTS_PROVIDER, scan: settings.EXTERNAL_BOUNDARY_SCAN_ENABLED, normalize: settings.TTS_LLM_NORMALIZE };
 let dir: string;
 let http: ReturnType<typeof installFakeFetch>["http"];
 let restore: () => void;
@@ -36,6 +36,7 @@ beforeEach(() => {
   Bun.which = ((bin: string) => (bin === "keryx" ? join(dir, "keryx") : realWhich(bin))) as typeof Bun.which;
   settings.OPENROUTER_API_KEY = "test";
   settings.TTS_PROVIDER = "piper";
+  settings.TTS_LLM_NORMALIZE = true;
   settings.EXTERNAL_BOUNDARY_SCAN_ENABLED = true;
   resetBoundaryPolicyCache();
   scanner(`if grep -q SECRET; then echo '{"gate":"fail","action":"block","findings":[]}'; else echo '{"gate":"pass","action":"allow","findings":[]}'; fi`);
@@ -50,6 +51,7 @@ afterEach(() => {
   process.env.PATH = saved.path;
   settings.OPENROUTER_API_KEY = saved.key;
   settings.TTS_PROVIDER = saved.provider;
+  settings.TTS_LLM_NORMALIZE = saved.normalize;
   settings.EXTERNAL_BOUNDARY_SCAN_ENABLED = saved.scan;
   resetBoundaryPolicyCache();
 });

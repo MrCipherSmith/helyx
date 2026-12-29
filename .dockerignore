@@ -16,6 +16,7 @@ dashboard/webapp/dist
 .mcp.json
 .helyx-channel.mcp.json
 .claude
+.metaproject
 *.log
 downloads
 docs

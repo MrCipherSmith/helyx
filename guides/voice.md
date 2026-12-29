@@ -39,7 +39,7 @@ Sending the recap as its own collapsed message rather than folding it into the r
 
 ### LLM normalization before speech
 
-Each spoken chunk also goes through a second, separate aux LLM pass (same Groq model, `qwen/qwen3.6-27b`, `reasoning_effort: none`, ~150ms) that rewrites it to sound natural when spoken:
+Off by default, because it sends the text of every spoken reply to Groq or OpenRouter. With `TTS_LLM_NORMALIZE=true` each spoken chunk also goes through a second, separate aux LLM pass (same Groq model, `qwen/qwen3.6-27b`, `reasoning_effort: none`, ~150ms) that rewrites it to sound natural when spoken:
 
 - `channel/session.ts` → "session dot ts"
 - `lease_expires_at` → "lease expires at"
@@ -65,25 +65,22 @@ A recap can run long. The text of the recap is never cut for this — it is sent
 
 ### Synthesis (text → speech)
 
-`TTS_PROVIDER` selects the engine: `auto` (the default), or one of `piper`,
-`yandex`, `kokoro`, `openai`, `groq` to pin a single one — or `none` to turn
-synthesis off entirely.
+`TTS_PROVIDER` selects the engine: `auto` (the default), `piper` or `yandex` to
+pin one, or `none` to turn synthesis off entirely.
 
 On `auto` the chain is picked by the language of the text, and it starts
 locally:
 
 | Text | Chain |
 |---|---|
-| Russian | **Piper** (local, `PIPER_MODEL_RU`) → Yandex SpeechKit → Groq Orpheus |
-| English | **Piper** (local, `PIPER_MODEL_EN`) → Kokoro (local) → Groq Orpheus |
+| Russian | **Piper** (local, `PIPER_MODEL_RU`) → Yandex SpeechKit |
+| English | **Piper** (local, `PIPER_MODEL_EN`) |
 
 | Provider | Config | Notes |
 |---|---|---|
 | **Piper** | `PIPER_DIR`, `PIPER_MODEL_RU` / `PIPER_MODEL_EN` | First in `auto`; runs on device, no API key, no per-reply cost |
 | **Yandex SpeechKit** | `YANDEX_API_KEY` + `YANDEX_FOLDER_ID` | Best Russian quality and the best at mixed Russian/English; second by choice, not by measurement — whoever is first is paid for on every spoken reply |
-| **Kokoro** | `KOKORO_VOICE`, `KOKORO_DTYPE` | Local English fallback when Piper is unavailable; model bundled via `kokoro-js`, no API key. Voice defaults to `af_bella`, quantization to `q8` |
-| **Groq Orpheus** | `GROQ_API_KEY` | Last resort for both languages; English-only voice; free tier |
-| **OpenAI TTS** | `OPENAI_API_KEY` | Only when pinned with `TTS_PROVIDER=openai` |
+| Kokoro, Groq Orpheus, OpenAI | `TTS_PROVIDER=kokoro`, `groq` or `openai` | Being phased out: used only when named, never by `auto`, and not offered by the setup wizard |
 
 Yandex SpeechKit requires a service account with `ai.speechkit.tts` IAM role. See [Yandex Cloud docs](https://cloud.yandex.ru/docs/speechkit/) for setup.
 
@@ -94,7 +91,7 @@ Yandex SpeechKit requires a service account with `ai.speechkit.tts` IAM role. Se
 Add to your `.env`:
 
 ```env
-# Transcription + TTS normalization (free)
+# Transcription + voice recap (free)
 GROQ_API_KEY=gsk_...
 
 # Voice synthesis — Russian-first (best quality)
@@ -103,9 +100,9 @@ YANDEX_FOLDER_ID=b1g...
 ```
 
 Both keys are optional — the bot degrades gracefully:
-- No `GROQ_API_KEY` → transcription falls back to local Whisper; the recap and the speech-normalization passes are skipped
+- No `GROQ_API_KEY` → transcription falls back to local Whisper; the recap is skipped
 - No Yandex keys → Piper still speaks; Russian just loses its paid fallback
-- Nothing configured at all → Piper and Kokoro are local, so voice keeps working; `TTS_PROVIDER=none` is what actually turns it off
+- Nothing configured at all → Piper is local, so voice keeps working once its voices are downloaded; `TTS_PROVIDER=none` is what actually turns it off
 
 ---
 
@@ -132,7 +129,7 @@ The recap and its voice arrive right after the text reply, generated in parallel
 - Piper missing or its voice model absent (`PIPER_DIR`, `PIPER_MODEL_RU` / `PIPER_MODEL_EN`) — the log line `tts: Piper failed` says so, and the chain moves on
 - Check `YANDEX_API_KEY` / `YANDEX_FOLDER_ID` — Yandex errors appear in bot logs
 - No `GROQ_API_KEY` → no recap is generated at all, so nothing gets spoken on the session path
-- Groq Orpheus has a 3600 token/day free limit; check if exhausted
+- English text needs an English Piper voice (`PIPER_MODEL_EN`); there is no fallback for it in `auto`
 
 **Transcription fails / wrong language:**
 - Whisper auto-detects language; works best with clear audio

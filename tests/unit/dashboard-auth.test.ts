@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "http";
 import { handleDashboardRequest } from "../../mcp/dashboard-api.ts";
+import { CONFIG } from "../../config.ts";
 import { signJwt } from "../../dashboard/auth.ts";
 
 /**
@@ -128,11 +129,29 @@ describe("what the dispatcher owns", () => {
     expect(await handleDashboardRequest(req, res, url)).toBe(false);
   });
 
-  test("a dashboard asset is served by this dispatcher, not passed on", async () => {
-    const { req, url } = request({ path: "/index.html" });
-    const { res } = recorder();
+  test("a dashboard asset is served by this dispatcher once the desktop pages are turned on", async () => {
+    const settings = CONFIG as { ENABLE_DESKTOP_DASHBOARD: boolean };
+    const before = settings.ENABLE_DESKTOP_DASHBOARD;
+    settings.ENABLE_DESKTOP_DASHBOARD = true;
+    try {
+      const { req, url } = request({ path: "/index.html" });
+      const { res } = recorder();
 
+      expect(await handleDashboardRequest(req, res, url)).toBe(true);
+    } finally {
+      settings.ENABLE_DESKTOP_DASHBOARD = before;
+    }
+  });
+
+  test("by default the desktop pages are not served, and the API still answers", async () => {
+    for (const path of ["/", "/index.html"]) {
+      const { req, url } = request({ path });
+      expect(await handleDashboardRequest(req, recorder().res, url)).toBe(false);
+    }
+    const { req, url } = request({});
+    const { res, answer } = recorder();
     expect(await handleDashboardRequest(req, res, url)).toBe(true);
+    expect(answer.status).toBe(401);
   });
 });
 

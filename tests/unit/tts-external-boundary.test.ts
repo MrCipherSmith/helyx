@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { installFakeFetch, installNetworkGuard } from "../fixtures/fake-fetch.ts";
+import { CONFIG } from "../../config.ts";
 import { synthesize } from "../../utils/tts.ts";
 
 /**
@@ -12,13 +13,13 @@ import { synthesize } from "../../utils/tts.ts";
  *
  * The scan is the real `keryx` binary (a local spawn, not a network call), so
  * these skip where it is absent, exactly like external-boundary-scan.test.ts.
- * The normaliser's own LLM call is left unprogrammed on purpose: with no fake
- * response it throws, and normalizeForSpeech returns the original text — so the
- * secret survives into the text the boundary actually scans.
+ * The voice is pinned to Groq, because "auto" reaches no remote voice for English.
  */
 describe.skipIf(Bun.which("keryx") === null)("tts E1 external boundary", () => {
   let http: ReturnType<typeof installFakeFetch>["http"];
   let restore: () => void;
+  const settings = CONFIG as { TTS_PROVIDER: string };
+  const realProvider = settings.TTS_PROVIDER;
 
   const YANDEX_TTS = "tts.api.cloud.yandex.net";
   const REMOTE_SPEECH = "/audio/speech"; // Groq and OpenAI TTS synthesis
@@ -28,10 +29,12 @@ describe.skipIf(Bun.which("keryx") === null)("tts E1 external boundary", () => {
   });
   afterEach(() => {
     restore();
+    settings.TTS_PROVIDER = realProvider;
     installNetworkGuard();
   });
 
   it("does not send a secret-bearing reply to any remote synthesiser (A1.3)", async () => {
+    settings.TTS_PROVIDER = "groq";
     const secret = "My AWS key is AKIAIOSFODNN7EXAMPLE and it must stay on this machine.";
     const result = await synthesize(secret);
 
@@ -45,8 +48,7 @@ describe.skipIf(Bun.which("keryx") === null)("tts E1 external boundary", () => {
   });
 
   it("does attempt a remote synthesiser for clean text (regression)", async () => {
-    // Groq TTS returns some bytes; the normaliser call is left to throw and fall
-    // back to the original text, which is clean and passes the scan.
+    settings.TTS_PROVIDER = "groq";
     http.program(REMOTE_SPEECH, { text: "FAKEWAVBYTES" });
 
     const clean = "The deployment finished and every check is green.";

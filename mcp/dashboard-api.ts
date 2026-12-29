@@ -46,6 +46,7 @@ async function hasFiles(dir: string): Promise<boolean> {
 export async function dashboardFacts(): Promise<DashboardFacts> {
   return {
     enabled: CONFIG.ENABLE_DASHBOARD,
+    desktopEnabled: CONFIG.ENABLE_DESKTOP_DASHBOARD,
     dashboardBuilt: await hasFiles(DIST_DIR),
     webappBuilt: await hasFiles(WEBAPP_DIST_DIR),
   };
@@ -1225,8 +1226,8 @@ export async function handleDashboardRequest(
     if (await serveWebApp(res, subpath)) return true;
   }
 
-  // Static files (dashboard SPA)
-  if (method === "GET" && !pathname.startsWith("/mcp") && pathname !== "/health" && pathname !== CONFIG.TELEGRAM_WEBHOOK_PATH) {
+  // Static files (desktop dashboard SPA), hidden unless asked for
+  if (CONFIG.ENABLE_DESKTOP_DASHBOARD && method === "GET" && !pathname.startsWith("/mcp") && pathname !== "/health" && pathname !== CONFIG.TELEGRAM_WEBHOOK_PATH) {
     if (await serveStatic(res, pathname)) return true;
   }
 
