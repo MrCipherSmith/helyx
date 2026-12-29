@@ -48,6 +48,28 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends git curl ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
+# The outbound secrets scan (utils/external-boundary-scan.ts) runs the `keryx`
+# CLI. Without it every scan fails closed: remote voices, the speech rewrite,
+# auxiliary LLM calls and provider reviewers are all withheld.
+#
+# The npm package is `@mrciphersmith/keryx`; the unscoped `keryx` is an unrelated
+# project. Pinned, because the scan depends on its JSON output. Installed by root
+# so the runtime user cannot replace its own scanner. Its optional dependencies
+# (terminal UI, code graph, MCP) are not used by the scan and would add ~85 MB.
+#
+# The two checks fail the build if a version bump changes the verdict format.
+# They run in a throwaway directory because keryx writes a private key under the
+# current directory, and that must not end up in a published layer.
+ARG KERYX_VERSION=1.0.6
+RUN set -eu; \
+    export HOME=/tmp/keryx-build BUN_INSTALL=/opt/keryx BUN_INSTALL_BIN=/usr/local/bin; \
+    mkdir -p "$HOME"; cd "$HOME"; \
+    bun add -g --omit=optional --ignore-scripts "@mrciphersmith/keryx@${KERYX_VERSION}"; \
+    scan() { printf '%s' "$1" | keryx security check-output --json --target external | tr -d ' \n'; }; \
+    scan 'key AKIAIOSFODNN7EXAMPLE' | grep -q '"gate":"fail","action":"block"'; \
+    scan 'The build is green.' | grep -q '"gate":"pass","action":"allow"'; \
+    cd /; rm -rf "$HOME" /opt/keryx/install/cache
+
 # Hand /app and the bun cache to the runtime user *before* anything large is
 # written, then drop privileges. Everything below is created already-owned, so
 # no recursive chown is ever needed.
