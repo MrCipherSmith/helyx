@@ -58,6 +58,7 @@ helyx/
 │   ├── tools.ts             # MCP tool registry and CallTool dispatch
 │   ├── status.ts            # Live status message lifecycle
 │   ├── poller.ts            # message_queue polling loop
+│   ├── delivery-proof.ts    # confirms from the transcript that Claude got a message
 │   └── telegram.ts          # HTML formatting helpers
 │
 ├── services/                # Domain service layer (typed wrappers over SQL)
@@ -207,6 +208,7 @@ Each Claude CLI process spawns `channel/index.ts` as an MCP stdio server. Multip
 1. `index.ts` parses env vars (`TELEGRAM_BOT_TOKEN`, `DATABASE_URL`, `CHANNEL_SOURCE`)
 2. `session.ts` registers or reuses a session in the DB
 3. `poller.ts` starts polling `message_queue` every 500ms
+   and `delivery-proof.ts` watches the session transcript for each message handed over (`seen_at`, `answered_at`)
 4. `tools.ts` registers MCP tools: `reply`, `update_status`, `remember`, etc.
 5. `permissions.ts` watches for new permission requests and forwards them to Telegram
 6. Reads JSON-RPC from stdin until EOF (Claude CLI closes pipe on exit)

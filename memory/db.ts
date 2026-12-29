@@ -1214,6 +1214,40 @@ const migrations: Migration[] = [
       await tx`ALTER TABLE projects DROP COLUMN IF EXISTS auto_review`;
     },
   },
+  {
+    version: 60,
+    name: "message_queue.seen_at / answered_at — proof that Claude got a message, and when it was answered",
+    up: async (tx) => {
+      // `delivered` only means the notification was written to a pipe. `seen_at`
+      // is Claude Code's own transcript entry for the message, `answered_at` the
+      // first reply after it. NULL means "not confirmed", never "lost".
+      await tx`ALTER TABLE message_queue ADD COLUMN IF NOT EXISTS seen_at TIMESTAMPTZ`;
+      await tx`ALTER TABLE message_queue ADD COLUMN IF NOT EXISTS answered_at TIMESTAMPTZ`;
+      // A row that goes back on the queue starts over. In a trigger because five
+      // places re-queue rows, and one that forgot would hide the next loss
+      // behind the previous delivery's mark.
+      await tx.unsafe(`
+        CREATE OR REPLACE FUNCTION reset_message_queue_proof() RETURNS trigger AS $$
+        BEGIN
+          NEW.seen_at := NULL;
+          NEW.answered_at := NULL;
+          RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+        DROP TRIGGER IF EXISTS message_queue_reset_proof ON message_queue;
+        CREATE TRIGGER message_queue_reset_proof
+          BEFORE UPDATE OF delivered ON message_queue
+          FOR EACH ROW WHEN (NEW.delivered = false)
+          EXECUTE FUNCTION reset_message_queue_proof();
+      `);
+    },
+    down: async (tx) => {
+      await tx`DROP TRIGGER IF EXISTS message_queue_reset_proof ON message_queue`;
+      await tx`DROP FUNCTION IF EXISTS reset_message_queue_proof()`;
+      await tx`ALTER TABLE message_queue DROP COLUMN IF EXISTS answered_at`;
+      await tx`ALTER TABLE message_queue DROP COLUMN IF EXISTS seen_at`;
+    },
+  },
 ];
 
 // --- Public API ---

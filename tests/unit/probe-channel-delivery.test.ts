@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { channelTags, compare, sightings } from "../../scripts/probe-channel-delivery.ts";
+import { compare } from "../../scripts/probe-channel-delivery.ts";
+import { channelTags, sightings } from "../../utils/channel-sightings.ts";
 
 const tag = (id: string, source = "helyx-channel") =>
   `<channel source="${source}" chat_id="-100" user="op" message_id="${id}" ts="2026-12-29T10:00:00.000Z">\nhello\n</channel>`;
@@ -21,9 +22,17 @@ describe("channelTags", () => {
 });
 
 describe("sightings", () => {
-  test("a user entry is in the conversation", () => {
-    const [s] = sightings({ type: "user", timestamp: "t", message: { role: "user", content: tag("1") } });
-    expect(s).toMatchObject({ messageId: "1", stage: "conversation", shape: "user" });
+  test("a user entry from the channel was seen", () => {
+    const [s] = sightings({ type: "user", isMeta: true, origin: { kind: "channel" }, message: { content: tag("1") } });
+    expect(s).toMatchObject({ messageId: "1", stage: "seen", shape: "user origin=channel meta" });
+  });
+
+  test("a tag quoted in a user entry, as a compaction summary does, is not a delivery", () => {
+    expect(sightings({ type: "user", message: { content: tag("1") } })[0]).toMatchObject({ stage: "other" });
+  });
+
+  test("a subagent's transcript entries are ignored", () => {
+    expect(sightings({ type: "user", isSidechain: true, origin: { kind: "channel" }, message: { content: tag("1") } })).toEqual([]);
   });
 
   test("a queue operation only shows the message was waiting", () => {
@@ -31,9 +40,9 @@ describe("sightings", () => {
     expect(s).toMatchObject({ stage: "queued", shape: "queue-operation/enqueue" });
   });
 
-  test("a queued command attachment is in the conversation", () => {
+  test("a queued command attachment was seen", () => {
     const [s] = sightings({ type: "attachment", attachment: { type: "queued_command", prompt: tag("3") } });
-    expect(s).toMatchObject({ stage: "conversation", shape: "attachment/queued_command" });
+    expect(s).toMatchObject({ stage: "seen", shape: "attachment/queued_command" });
   });
 
   test("tags quoted by tools or by the assistant are not deliveries", () => {
@@ -54,11 +63,11 @@ describe("sightings", () => {
 
 test("compare separates seen, only queued and lost rows, per chat", () => {
   const found = [
-    ...sightings({ type: "user", message: { content: tag("1") } }),
+    ...sightings({ type: "user", origin: { kind: "channel" }, message: { content: tag("1") } }),
     ...sightings({ type: "queue-operation", operation: "enqueue", content: tag("1") }),
     ...sightings({ type: "queue-operation", operation: "enqueue", content: tag("2") }),
   ];
   const row = (chatId: string, messageId: string) => ({ chatId, messageId, hasAttachments: false });
   const outcomes = compare([row("-100", "1"), row("-100", "2"), row("-100", "3"), row("-200", "1")], found);
-  expect(outcomes.map((o) => o.outcome)).toEqual(["conversation", "queued-only", "no-trace", "no-trace"]);
+  expect(outcomes.map((o) => o.outcome)).toEqual(["seen", "queued-only", "no-trace", "no-trace"]);
 });

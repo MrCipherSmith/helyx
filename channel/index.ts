@@ -16,6 +16,7 @@ import { SessionManager, LiveOwnerExistsError } from "./session.ts";
 import { StatusManager } from "./status.ts";
 import { PermissionHandler } from "./permissions.ts";
 import { MessageQueuePoller } from "./poller.ts";
+import { DeliveryProof } from "./delivery-proof.ts";
 import { SkillEvaluator } from "./skill-evaluator.ts";
 import { registerTools } from "./tools.ts";
 import { CHANNEL_INSTRUCTIONS } from "./reply-rule.ts";
@@ -135,6 +136,9 @@ mcp.setNotificationHandler(PermissionRequestSchema, async (notification: any) =>
   await permHandler.handle(params);
 });
 
+// --- Delivery proof ---
+const deliveryProof = new DeliveryProof({ sql, projectPath, token: () => ENV.TELEGRAM_BOT_TOKEN });
+
 // --- Tools ---
 const triggerSummarize = () => sessionMgr.triggerSummarize();
 
@@ -152,6 +156,7 @@ registerTools(
     forumTopicId: () => forumTopicId,
     forceVoice: () => forceVoice,
     incomingTgMsgId: (chatId) => pendingMsgIds.get(chatId) ?? null,
+    deliveryProof,
   },
   statusMgr,
   () => sessionMgr.touchIdleTimer(triggerSummarize),
@@ -175,7 +180,7 @@ const poller = new MessageQueuePoller(
       if (msgId !== null) pendingMsgIds.set(chatId, msgId);
       else pendingMsgIds.delete(chatId);
     },
-    token: () => ENV.TELEGRAM_BOT_TOKEN,
+    deliveryProof,
   },
   statusMgr,
   () => sessionMgr.touchIdleTimer(triggerSummarize),
@@ -188,6 +193,12 @@ async function main() {
   await sessionMgr.releaseOrphanedClaims().catch((err) =>
     channelLogger.warn({ err }, "could not release orphaned message claims"),
   );
+
+  if (sessionMgr.sessionId !== null) {
+    await deliveryProof.restore(sessionMgr.sessionId).catch((err) =>
+      channelLogger.warn({ err }, "could not restore messages awaiting confirmation"),
+    );
+  }
 
   // Load forum config: forum_chat_id from bot_config, forum_topic_id from projects table
   try {
@@ -321,6 +332,7 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     poller.stop();
+    deliveryProof.stop();
     clearInterval(heartbeatTimer);
     clearInterval(forumRefreshTimer);
     sessionMgr.clearIdleTimer();

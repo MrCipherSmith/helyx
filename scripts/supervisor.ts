@@ -1833,9 +1833,20 @@ export async function checkUnansweredMessages(sql: postgres.Sql): Promise<void> 
            AND mq3.message_id IS NOT NULL
          ORDER BY mq3.created_at DESC
          LIMIT 1
-        ) AS telegram_msg_id
+        ) AS telegram_msg_id,
+        latest.content AS queued_content,
+        latest.seen_at
       FROM sessions s
       JOIN messages m ON m.session_id = s.id
+      LEFT JOIN LATERAL (
+        SELECT mq4.content, mq4.seen_at FROM message_queue mq4
+        WHERE mq4.session_id = s.id
+          AND mq4.chat_id    = m.chat_id
+          AND mq4.delivered  = true
+          AND mq4.message_id IS NOT NULL
+        ORDER BY mq4.created_at DESC
+        LIMIT 1
+      ) latest ON true
       WHERE s.status = 'active'
         AND s.id != 0
         AND m.role = 'user'
@@ -1915,8 +1926,10 @@ export async function checkUnansweredMessages(sql: postgres.Sql): Promise<void> 
 
       // A question the channel's response guard already put back carries the
       // same mark. Retrying it a second time here would just start a loop
-      // between the two paths.
-      if (isRequeued(content)) {
+      // between the two paths. The mark is on the queue row: `messages` keeps the
+      // text as the operator wrote it, and checking only that text re-sent the
+      // same question every ten minutes until it was half an hour old.
+      if (isRequeued(content) || isRequeued(String(row.queued_content ?? ""))) {
         console.log(`[supervisor] unanswered already re-queued, leaving alone: ${dedupKey}`);
         continue;
       }
@@ -1962,6 +1975,9 @@ export async function checkUnansweredMessages(sql: postgres.Sql): Promise<void> 
         `♻️ <b>Supervisor: сообщение переотправлено</b>`,
         `Проект: <code>${project}</code>`,
         `Ждало ответа: ${ageStr}`,
+        row.seen_at
+          ? `Claude получил сообщение, но не ответил`
+          : `Claude Code не подтвердил получение`,
         // Same reason, and worse here: this loop exists to say a message was
         // lost. Unescaped, a message containing "<" makes the send fail
         // silently — the one alert that reports a lost message is the one it

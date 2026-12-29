@@ -7,7 +7,7 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { StatusManager } from "./status.ts";
 import type { SkillEvaluator } from "./skill-evaluator.ts";
 import { channelLogger } from "../logger.ts";
-import { setTelegramReaction } from "./telegram.ts";
+import { DeliveryProof } from "./delivery-proof.ts";
 import { getProjectHistory } from "../memory/short-term.ts";
 import { sessionManager } from "../sessions/manager.ts";
 import { renderReplyContext, type ReplyContext } from "../utils/reply-context.ts";
@@ -183,8 +183,8 @@ export interface PollerContext {
   databaseUrl: string;
   /** Called after each dequeue to tell tools whether to force a voice reply */
   setForceVoice?: (v: boolean) => void;
-  /** Telegram bot token — used to set ⚡ reaction when message is taken into work */
-  token?: () => string | undefined;
+  /** Watches for Claude Code's own record of each message handed over; sets ⚡ when it appears. */
+  deliveryProof?: DeliveryProof;
   /** Called with the Telegram message_id when the poller dequeues a message — lets
    *  the reply tool know which original message to mark ✅ after Claude responds */
   setIncomingTgMsgId?: (chatId: string, msgId: number | null) => void;
@@ -457,12 +457,7 @@ export class MessageQueuePoller {
           if (hint) channelLogger.debug({ hint: hint.trim() }, "skill hint injected");
           if (replyBlock) channelLogger.debug({ msgId: row.id }, "reply context injected");
 
-          // ⚡ — message taken into work by Claude Code (replaces 👀)
-          const token = this.ctx.token?.();
           const telegramMsgId = row.message_id ? Number(row.message_id) : null;
-          if (token && telegramMsgId && !isNaN(telegramMsgId)) {
-            setTelegramReaction(token, row.chat_id, telegramMsgId, "⚡").catch(() => {});
-          }
           // Track which Telegram message is being processed — reply tool uses this to set ✅
           this.ctx.setIncomingTgMsgId?.(row.chat_id, telegramMsgId);
           this.touchIdleTimer();
@@ -489,6 +484,8 @@ export class MessageQueuePoller {
           // 2. Deliver to Claude — status is guaranteed to exist before Claude can reply.
           // Capped at 5s: the SDK's internal stdout drain-wait can hang indefinitely
           // if Claude's stdin pipe is saturated or its process is dead.
+          const proof = DeliveryProof.trackable(row.message_id) ? this.ctx.deliveryProof : undefined;
+          proof?.track(Number(row.id), row.chat_id, row.message_id);
           const notificationPromise = this.ctx.mcp.notification({
             method: "notifications/claude/channel",
             params: {
@@ -518,6 +515,7 @@ export class MessageQueuePoller {
             })
             .catch((err) => {
               channelLogger.warn({ err }, "mcp.notification failed");
+              proof?.forget(row.chat_id, row.message_id);
               // Fast reject (well before the 5s deadline): confirmed failure,
               // so the row goes back to retryable immediately rather than
               // staying claimed forever. `settleAfterDeadline` handles the
