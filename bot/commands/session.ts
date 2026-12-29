@@ -3,6 +3,7 @@ import { InlineKeyboard } from "grammy";
 import { sessionManager, sessionDisplayName } from "../../sessions/manager.ts";
 import { deleteSessionCascade } from "../../sessions/delete.ts";
 import { sql } from "../../memory/db.ts";
+import { SELECT_SESSION_HINT } from "../format.ts";
 import { setPendingInput } from "../handlers.ts";
 import { setSwitchContext, clearSwitchContext } from "../switch-cache.ts";
 import { logger } from "../../logger.ts";
@@ -245,10 +246,11 @@ export async function handleRename(ctx: Context): Promise<void> {
 export async function handleSessionInfo(ctx: Context): Promise<void> {
   const chatId = String(ctx.chat!.id);
   const activeId = await sessionManager.getActiveSession(chatId);
-  const session = await sessionManager.get(activeId);
+  const selected = activeId !== 0 || (await sessionManager.isStandaloneChosen(chatId));
+  const session = selected ? await sessionManager.get(activeId) : null;
 
   if (!session) {
-    await ctx.reply("Current session: standalone (default)");
+    await ctx.reply(`Сессия не выбрана.\n\n${SELECT_SESSION_HINT}`);
     return;
   }
 

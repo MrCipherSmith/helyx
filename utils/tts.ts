@@ -468,8 +468,20 @@ export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3
   const totalLettersRaw  = cyrillicCountRaw + latinCountRaw;
   const isRussian = totalLettersRaw === 0 ? true : cyrillicCountRaw / totalLettersRaw >= 0.4;
 
+  // E1 — the external boundary, checked before the text leaves for anyone. The
+  // normalizer below is a remote LLM (Groq/OpenRouter) even when the voice is
+  // local, so scanning only in front of the synthesiser came too late. Scanning
+  // here also sees the text as written: rewriting it for speech or into Cyrillic
+  // can disguise a key without hiding it from a listener.
+  //
+  // A finding, or a scanner that cannot run, costs a natural reading and a remote
+  // voice, never a reply: the text is read as it is by local Piper and the
+  // substitution is recorded. Local providers (Piper/Kokoro) are not a crossing.
+  const boundary = await guardOutbound(stripped, "E1-remote-tts");
+  const remoteAllowed = boundary.cross;
+
   // LLM-normalize before TTS: convert paths, symbols, code to natural speech
-  const normalized = await normalizeForSpeech(stripped, isRussian);
+  const normalized = remoteAllowed ? await normalizeForSpeech(stripped, isRussian) : stripped;
 
   // Guard: if normalization changed the language (LLM returned wrong-language text despite
   // instructions), fall back to stripped original so the TTS model gets the right language.
@@ -500,14 +512,6 @@ export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3
 
   const wrap = (buf: Buffer | null, fmt: "mp3" | "wav") => buf ? { buf, fmt } : null;
 
-  // E1 — the external boundary. Before the reply text leaves for a remote
-  // synthesiser (Yandex/Groq/OpenAI — services the operator does not control) it
-  // is scanned. A finding, or a scanner that cannot run, costs a locally
-  // synthesised voice, never a reply: synthesis falls through to local Piper and
-  // the substitution is recorded. Local providers (Piper/Kokoro) are not a
-  // crossing and are never gated.
-  const boundary = await guardOutbound(clean, "E1-remote-tts");
-  const remoteAllowed = boundary.cross;
   const piperSubstitute = async (): Promise<{ buf: Buffer; fmt: "mp3" | "wav" } | null> => {
     channelLogger.warn(
       { crossing: "E1-remote-tts", reason: boundary.reason },

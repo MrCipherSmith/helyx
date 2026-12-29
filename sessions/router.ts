@@ -4,6 +4,8 @@ import type { CliConfig } from "../adapters/types.ts";
 
 export type RouteTarget =
   | { mode: "standalone"; sessionId: 0; projectPath?: null }
+  /** Nothing chosen for this chat: the operator is asked, and nothing is forwarded. */
+  | { mode: "unselected"; sessionId: 0; projectPath?: null }
   | { mode: "cli"; sessionId: number; clientId: string; cliConfig: CliConfig; projectPath?: string | null }
   | { mode: "disconnected"; sessionId: number; sessionName: string | null; projectPath?: string | null };
 
@@ -20,7 +22,7 @@ export type RouteTarget =
  */
 export interface RouterDeps {
   sql: typeof sql;
-  sessions: Pick<typeof sessionManager, "getActiveSession" | "get" | "switchSession">;
+  sessions: Pick<typeof sessionManager, "getActiveSession" | "get" | "isStandaloneChosen" | "clearActiveSession">;
 }
 
 /**
@@ -78,15 +80,20 @@ export async function routeMessage(
   const sessionId = await deps.sessions.getActiveSession(chatId);
 
   if (sessionId === 0) {
-    return { mode: "standalone", sessionId: 0 };
+    // Session 0 is also what an unknown chat reports, so it takes an explicit
+    // /standalone to reach the LLM. Falling through to it would send words meant
+    // for a project to the provider instead.
+    return (await deps.sessions.isStandaloneChosen(chatId))
+      ? { mode: "standalone", sessionId: 0 }
+      : { mode: "unselected", sessionId: 0 };
   }
 
   const session = await deps.sessions.get(sessionId);
 
   if (!session) {
-    // Session was deleted, reset to standalone
-    await deps.sessions.switchSession(chatId, 0);
-    return { mode: "standalone", sessionId: 0 };
+    // Session was deleted: forget it, so the operator picks the next one.
+    await deps.sessions.clearActiveSession(chatId);
+    return { mode: "unselected", sessionId: 0 };
   }
 
   if (session.status !== "active") {

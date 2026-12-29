@@ -31,12 +31,13 @@ interface FakeSession {
 function world(options: {
   topicRows?: Record<string, unknown>[];
   activeSession?: number;
+  standaloneChosen?: boolean;
   session?: FakeSession | null;
 } = {}) {
   const db = new FakeSql();
   db.program("FROM projects p", { rows: options.topicRows ?? [] });
 
-  const switched: { chatId: string; sessionId: number }[] = [];
+  const cleared: string[] = [];
   // Every argument recorded, not just the ones a mutation happened to change.
   // The first version of these fakes took none at all, so passing the wrong
   // chat id or looking up the wrong session left all ten tests green — the
@@ -54,13 +55,12 @@ function world(options: {
         asked.sessionFor.push(sessionId);
         return (options.session ?? null) as never;
       },
-      switchSession: async (chatId: string, sessionId: number) => {
-        switched.push({ chatId, sessionId });
-      },
+      isStandaloneChosen: async () => options.standaloneChosen ?? false,
+      clearActiveSession: async (chatId: string) => { cleared.push(chatId); },
     } as unknown as RouterDeps["sessions"],
   };
 
-  return { deps, db, switched, asked };
+  return { deps, db, cleared, asked };
 }
 
 const liveSession: FakeSession = {
@@ -153,20 +153,26 @@ describe("routing without a topic", () => {
     expect((await routeMessage(CHAT, undefined, deps)).mode).toBe("cli");
   });
 
-  test("a chat with no session is standalone", async () => {
+  test("a chat with nothing selected goes nowhere", async () => {
+    // Not to the LLM: the words may have been meant for a project.
     const { deps } = world({ activeSession: 0 });
+    expect(await routeMessage(CHAT, undefined, deps)).toEqual({ mode: "unselected", sessionId: 0 });
+  });
+
+  test("a chat switched to standalone on purpose is standalone", async () => {
+    const { deps } = world({ activeSession: 0, standaloneChosen: true });
     expect(await routeMessage(CHAT, undefined, deps)).toEqual({ mode: "standalone", sessionId: 0 });
   });
 
-  test("a session that vanished sends the chat back to standalone", async () => {
+  test("a session that vanished leaves the chat with nothing selected", async () => {
     // And says so in the database: leaving the chat pointed at a session that
     // no longer exists means every later message takes this same path.
-    const { deps, switched } = world({ activeSession: 7, session: null });
+    const { deps, cleared } = world({ activeSession: 7, session: null });
 
     const route = await routeMessage(CHAT, undefined, deps);
 
-    expect(route).toEqual({ mode: "standalone", sessionId: 0 });
-    expect(switched).toEqual([{ chatId: CHAT, sessionId: 0 }]);
+    expect(route).toEqual({ mode: "unselected", sessionId: 0 });
+    expect(cleared).toEqual([CHAT]);
   });
 
   test("a session that is not active is disconnected, and keeps its name", async () => {

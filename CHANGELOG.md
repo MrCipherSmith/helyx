@@ -13,6 +13,22 @@
   totals were too high. The digest shows no cost yet: output tokens in a
   transcript can be a placeholder, and that is not solved here.
 
+### fix: keep text on this machine until it is meant to leave
+
+- A voice reply is checked for secrets before Groq or OpenRouter rewrites it for
+  speech, not only before a remote voice reads it. If the check finds something
+  or cannot run (`keryx` is not installed), the text is read as it is by the
+  local voice. `EXTERNAL_BOUNDARY_SCAN_ENABLED=false` turns the check off.
+- The Docker image now includes the `keryx` scanner that this check runs. The
+  container had none, so its checks always failed closed: remote voices and
+  auxiliary LLM calls made by the bot were withheld. They work again for text
+  that passes. The image grows by about 41 MB.
+- A private chat with no session selected asks you to choose one instead of
+  sending the message to the LLM. **To keep chatting with the LLM, send
+  `/standalone` once after upgrading.**
+- A file sent while its session restarts waits in the queue instead of going to
+  the LLM.
+
 ### fix: findings of the December 2026 project review
 
 **Upgrade with `helyx full-restart`.** `/mcp` now requires a token, and the
