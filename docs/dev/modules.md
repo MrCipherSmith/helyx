@@ -541,6 +541,7 @@ Unit tests: `bun test tests/unit/tts.test.ts`, etc.
 | `scripts/supervisor.ts` | `startSupervisor()` — 5 monitoring loops: session heartbeat, stuck queue, voice cleanup, status broadcast, idle auto-compact |
 | `scripts/tmux-watchdog.ts` | `startTmuxWatchdog()` — polls tmux panes every 5s; detects dev-channel prompt, permission prompts, stalls, open editors, credential prompts, crashes |
 | `scripts/run-cli.sh` | Auto-restart wrapper for Claude Code CLI; handles `.env` layering, tmux auto-confirm, log capture |
+| `scripts/check-claude-version.ts` | Started by `run-cli.sh` before each launch; one Telegram message per Claude Code version new to this host |
 | `scripts/restore-db.sh` | Loads a backup into a scratch database and swaps it in; keeps the replaced one |
 | `scripts/lib/session-env.sh` | Which variables a session is started with |
 | `scripts/backup-db.sh` | Daily `pg_dump` + gzip + 7-day rotation; runs inside the postgres container |

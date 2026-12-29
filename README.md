@@ -324,7 +324,7 @@ helyx setup
 | **Bun** | Yes | `curl -fsSL https://bun.sh/install \| bash` |
 | **Docker** | Yes | [docs.docker.com/engine/install](https://docs.docker.com/engine/install/) |
 | **Git** | Yes | `apt install git` / `brew install git` |
-| **Claude Code** | For CLI sessions | `npm install -g @anthropic-ai/claude-code` |
+| **Claude Code** | For CLI sessions | `npm install -g @anthropic-ai/claude-code@stable` |
 | **Ollama** | Optional (recommended — embeddings, supervisor LLM, summarization) | [ollama.com/download](https://ollama.com/download) |
 
 <details>
@@ -343,7 +343,7 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull nomic-embed-text
 
 # Claude Code (optional)
-npm install -g @anthropic-ai/claude-code
+npm install -g @anthropic-ai/claude-code@stable
 ```
 
 </details>
@@ -363,7 +363,7 @@ brew install ollama
 ollama pull nomic-embed-text
 
 # Claude Code (optional)
-npm install -g @anthropic-ai/claude-code
+npm install -g @anthropic-ai/claude-code@stable
 ```
 
 </details>
@@ -453,8 +453,9 @@ Press Enter to accept defaults. The wizard then runs automatically:
 6. Registers both MCP servers in Claude Code (`~/.claude/settings.json`) — `helyx` (HTTP) and `helyx-channel` (stdio)
 7. Creates `~/.claude/CLAUDE.md` with memory and status-update instructions for Claude Code (skipped if already exists)
 8. Registers a Stop hook (`save-session-facts.sh`) for automatic fact extraction at session end
-9. Installs `helyx@USER` systemd service for auto-start on boot (requires `sudo`; prints manual command if unavailable)
-10. Optionally registers project directories — or skip and add later with `helyx add /path/to/project`
+9. Puts Claude Code on its `stable` update channel, with the installed version as the minimum (skipped if you already chose a channel; see [docs/claude-code-versions.md](docs/claude-code-versions.md))
+10. Installs `helyx@USER` systemd service for auto-start on boot (requires `sudo`; prints manual command if unavailable)
+11. Optionally registers project directories — or skip and add later with `helyx add /path/to/project`
 
 For the full wizard reference (all TTS options, Piper voice catalog, Yandex configuration, webhook setup) see [docs/dev/onboarding.md](docs/dev/onboarding.md#2-run-the-interactive-setup-wizard).
 
