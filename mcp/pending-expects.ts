@@ -40,6 +40,11 @@ export function rememberTransportProject(clientId: string, projectPath: string):
   transportProjects.set(clientId, projectPath);
 }
 
+/** The project path a transport declared at init, if any. */
+export function getTransportProject(clientId: string): string | undefined {
+  return transportProjects.get(clientId);
+}
+
 export function forgetTransportProject(clientId: string): void {
   transportProjects.delete(clientId);
 }

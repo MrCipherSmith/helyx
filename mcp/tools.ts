@@ -4,7 +4,7 @@ import { sessionManager } from "../sessions/manager.ts";
 import { sql } from "../memory/db.ts";
 import { embedSafe } from "../memory/embeddings.ts";
 import { chunkText } from "../utils/chunk.ts";
-import { tryAutoLink } from "./pending-expects.ts";
+import { tryAutoLink, getTransportProject } from "./pending-expects.ts";
 import { scanProjectKnowledge } from "../memory/project-scanner.ts";
 import { maybeAttachVoice } from "../utils/tts.ts";
 import { handleSkillView } from "../utils/skill-handlers.ts";
@@ -410,6 +410,26 @@ export async function executeTool(
             forumTopicId = rows[0]?.forum_topic_id ?? null;
             projectPath = sess.projectPath;
           }
+        } else {
+          // Unbound connection: the project it declared at init (X-Helyx-Project)
+          // still identifies the topic, even though no session is linked to it.
+          const declared = getTransportProject(clientId);
+          if (declared) {
+            const rows = await sql`SELECT forum_topic_id FROM projects WHERE path = ${declared}`;
+            forumTopicId = rows[0]?.forum_topic_id ?? null;
+          }
+        }
+      }
+
+      // No session and no resolvable topic in the forum chat would post to General silently.
+      if (sessionId === null && forumTopicId === null) {
+        const forumChatId = await getForumChatId();
+        if (forumChatId && String(chatId) === forumChatId) {
+          console.warn(`[tools] reply: no topic resolved for an unbound connection in forum chat ${chatId} — refused`);
+          return text(
+            "reply: not sent — this connection is not bound to a session and declared no project with a forum topic, " +
+              "so the message would land in General. Set X-Helyx-Project to the project path in the MCP server config.",
+          );
         }
       }
 
