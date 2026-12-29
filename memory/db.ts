@@ -1183,6 +1183,37 @@ const migrations: Migration[] = [
       await tx`ALTER TABLE permission_requests DROP COLUMN IF EXISTS always_pattern`;
     },
   },
+  {
+    version: 59,
+    name: "review_cards + projects.auto_review — scheduled review per project, findings in Telegram",
+    up: async (tx) => {
+      // NULL means "never set": off for every project except the helyx checkout
+      // itself, which was reviewed before this column existed.
+      await tx`ALTER TABLE projects ADD COLUMN IF NOT EXISTS auto_review BOOLEAN`;
+      await tx`
+        CREATE TABLE IF NOT EXISTS review_cards (
+          id           SERIAL PRIMARY KEY,
+          project_id   INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+          project_name TEXT NOT NULL,
+          branch       TEXT NOT NULL,
+          head         TEXT NOT NULL,
+          reports      JSONB NOT NULL,
+          findings     JSONB NOT NULL,
+          status       TEXT NOT NULL DEFAULT 'open'
+                       CHECK (status IN ('open', 'fixing', 'skipped', 'superseded')),
+          chat_id      TEXT,
+          message_id   INTEGER,
+          created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+          decided_at   TIMESTAMPTZ
+        )
+      `;
+      await tx`CREATE INDEX IF NOT EXISTS idx_review_cards_branch ON review_cards(project_id, branch, status)`;
+    },
+    down: async (tx) => {
+      await tx`DROP TABLE IF EXISTS review_cards`;
+      await tx`ALTER TABLE projects DROP COLUMN IF EXISTS auto_review`;
+    },
+  },
 ];
 
 // --- Public API ---

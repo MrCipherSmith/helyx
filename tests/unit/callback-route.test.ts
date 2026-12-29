@@ -43,6 +43,7 @@ const EXAMPLES: readonly (readonly [data: string, route: CallbackRoute])[] = [
   ["tmuxlog:helyx", "tmux-log"],
   ["now:ask", "now"],
   ["grant:go:g_7f3c1a9e42b85d06", "restart-grant"],
+  ["rev:fix:3", "review-card"],
 ];
 
 describe("routing a callback", () => {

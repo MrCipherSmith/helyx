@@ -35,6 +35,7 @@ helyx/
 │       ├── system.ts        # /system — admin-only start/stop/restart panel
 │       ├── model.ts         # /model + set_model: callbacks
 │       ├── providers.ts     # /providers — provider backends + model picker
+│       ├── review-card.ts   # Review card buttons, /reviewers_auto
 │       ├── reviewers.ts     # /reviewers — code-review provider config
 │       ├── remote-control.ts # /remote_control + rc: callbacks
 │       ├── resume.ts        # /resume — restore last session summary

@@ -554,6 +554,7 @@ Connect:
 | `/reviewers_add codex [model]` / `/reviewers_add provider <name\|id> <model>` | Add a reviewer |
 | `/reviewers_remove <id>` | Remove a reviewer by id |
 | `/reviewers_default` | Reset reviewers to the default set |
+| `/reviewers_auto` | Turn automatic review on or off per project. When a branch stops changing, its findings arrive as a card in the project's topic with Fix, Skip and Full report buttons. The project's diff is sent to every enabled reviewer |
 | **Memory** | |
 | `/remember [text]` | Save to long-term memory (bound to session) |
 | `/recall [query]` | Semantic search through memory |
