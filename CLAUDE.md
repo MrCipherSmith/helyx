@@ -202,14 +202,8 @@ started while one is in flight is refused with who holds it and how long ago,
 instead of racing it — the lease expires after 15 minutes so a restart that
 died without releasing does not lock the operator out permanently.
 
-**That lease does not cover `bun cli.ts bounce` run directly on the host.**
-The CLI's own `bounce` case (`cli.ts`, the `"bounce"` switch branch that calls
-`tmuxStop()` then `tmuxStart()`) never calls `claimRestart`. Running it from a
-terminal while a Telegram-triggered bounce or full restart is still in flight
-can still race it exactly the way the lease exists to prevent. Prefer the
-Telegram buttons or admin commands when a restart might overlap another one;
-treat `bun cli.ts bounce` as the one path that still needs a human to check
-nothing else is restarting first.
+`bun cli.ts bounce` and `bun cli.ts full-restart` run directly on the host take
+the same lease, so a terminal and a Telegram button cannot race each other.
 
 **Never leave the stack half-down.** `docker compose down`, `helyx stop` and
 `tmux_stop` take things down and nothing brings them back on their own. If a

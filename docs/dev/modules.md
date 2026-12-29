@@ -125,14 +125,14 @@ For media/voice changes, edit `bot/media.ts` and restart the host `channel.ts` s
 | `channel/status.ts` | `StatusManager` — live Telegram status messages; spinner; response guard |
 | `channel/permissions.ts` | `PermissionHandler` — intercepts Claude's permission notifications; polls DB for user answer |
 | `channel/poller.ts` | `MessageQueuePoller` — LISTEN/NOTIFY + fallback polling; delivers messages to Claude Code |
-| `channel/tools.ts` | `registerTools()` — all 18 MCP tool handlers (reply, remember, recall, send_poll, propose_skill, …) |
+| `channel/tools.ts` | `registerTools()` — all 17 MCP tool handlers (reply, remember, recall, send_poll, propose_skill, …) |
 | `channel/skill-evaluator.ts` | `SkillEvaluator` — scores messages against `goodai-base/rules.json`; injects skill hints |
 | `channel/recovery.ts` | Startup recovery: stale status messages, stale voice messages, pending replies |
 | `channel/telegram.ts` | Leaf HTTP layer for Telegram API (sendMessage, editMessage, setReaction, sendPoll) |
 
 ### Public API / Exports
 
-No external consumers import from `channel/` — it is a self-contained process. The MCP tool surface (18 tools) is what Claude Code sees.
+No external consumers import from `channel/` — it is a self-contained process. The MCP tool surface (17 tools) is what Claude Code sees.
 
 ### Configuration
 
@@ -174,7 +174,7 @@ To add a new MCP tool: add the handler inside `channel/tools.ts` → `registerTo
 | File | Responsibility |
 |---|---|
 | `mcp/server.ts` | HTTP server factory; routing: `/mcp`, `/api/*`, static files, optional webhook |
-| `mcp/tools.ts` | Tool schema definitions (JSON Schema) + `executeTool()` dispatch for all 19 MCP tools |
+| `mcp/tools.ts` | Tool schema definitions (JSON Schema) + `executeTool()` dispatch for all 18 MCP tools |
 | `mcp/bridge.ts` | In-process registry: MCP transport UUID → McpServer; push-notification sender |
 | `mcp/dashboard-api.ts` | All REST route handlers; static file serving with cache headers and path-traversal protection |
 | `mcp/notification-broadcaster.ts` | SSE client registry; `broadcast(event, data)` to all connected dashboard tabs |
@@ -197,7 +197,7 @@ To add a new MCP tool: add the handler inside `channel/tools.ts` → `registerTo
 | `TELEGRAM_WEBHOOK_PATH` | `/telegram/webhook` | Webhook route |
 | `HOST_CLAUDE_CONFIG` | `/host-claude-config` | Mounted host `~/.claude` (for git, settings, skills) |
 
-Access to `/mcp` is IP-restricted to `127.0.0.1`, `::1`, and Docker bridge CIDRs (`172.16.0.0/12`).
+Access to `/mcp` is restricted to direct connections from `127.0.0.1`, `::1` and Docker bridge CIDRs (`172.16.0.0/12`) that carry the installation's token.
 
 ### How to Develop
 
@@ -549,6 +549,8 @@ Unit tests: `bun test tests/unit/tts.test.ts`, `bun test tests/unit/skill-distil
 | `scripts/supervisor.ts` | `startSupervisor()` — 5 monitoring loops: session heartbeat, stuck queue, voice cleanup, status broadcast, idle auto-compact |
 | `scripts/tmux-watchdog.ts` | `startTmuxWatchdog()` — polls tmux panes every 5s; detects dev-channel prompt, permission prompts, stalls, open editors, credential prompts, crashes |
 | `scripts/run-cli.sh` | Auto-restart wrapper for Claude Code CLI; handles `.env` layering, tmux auto-confirm, log capture |
+| `scripts/restore-db.sh` | Loads a backup into a scratch database and swaps it in; keeps the replaced one |
+| `scripts/lib/session-env.sh` | Which variables a session is started with |
 | `scripts/backup-db.sh` | Daily `pg_dump` + gzip + 7-day rotation; runs inside the postgres container |
 | `scripts/save-session-facts.sh` | Claude Code Stop hook; POSTs transcript path to `/api/hooks/stop` |
 | `scripts/helyx.service` | systemd service unit (`Type=forking`) for `admin-daemon.ts` |

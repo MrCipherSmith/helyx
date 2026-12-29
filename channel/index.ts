@@ -185,6 +185,9 @@ const poller = new MessageQueuePoller(
 // --- Main ---
 async function main() {
   await sessionMgr.resolve();
+  await sessionMgr.releaseOrphanedClaims().catch((err) =>
+    channelLogger.warn({ err }, "could not release orphaned message claims"),
+  );
 
   // Load forum config: forum_chat_id from bot_config, forum_topic_id from projects table
   try {
@@ -241,11 +244,12 @@ async function main() {
       heartbeatFailCount = 0;
     } catch (err) {
       heartbeatFailCount++;
-      channelLogger.warn({ err, failCount: heartbeatFailCount }, "heartbeat: DB error renewing lease");
-      if (heartbeatFailCount >= 2) {
-        channelLogger.error("too many heartbeat failures — exiting to avoid zombie session");
-        leave(1);
-      }
+      // Stay, however long the database is away. Nothing respawns this process
+      // while `claude` is alive, so leaving on an outage turned a short database
+      // restart into every session losing Telegram until a human bounced it.
+      // Ownership stays safe: the first renewal that reaches the database says
+      // whether another channel took the lease, and that still ends this one.
+      channelLogger.warn({ err, failCount: heartbeatFailCount }, "heartbeat: DB error renewing lease — will retry");
       return;
     }
     if (!leaseHeld) {
@@ -328,6 +332,9 @@ async function main() {
 
   process.on("SIGINT", () => shutdown());
   process.on("SIGTERM", () => shutdown());
+  // What `tmux kill-window` sends. Unhandled, it killed the channel with the
+  // lease still held, and the replacement had to wait the lease out.
+  process.on("SIGHUP", () => leave(0));
   process.stdin.on("close", () => shutdown());
   process.stdin.on("end", () => shutdown());
 }

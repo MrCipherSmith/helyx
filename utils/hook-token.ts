@@ -12,6 +12,9 @@
  * and nothing has to be typed by anyone.
  */
 
+/** The request header that carries the token. */
+export const HOOK_TOKEN_HEADER = "x-helyx-hook-token";
+
 /** File name inside the shared Claude config directory. */
 export const HOOK_TOKEN_FILE = "helyx-hook-token";
 
@@ -31,7 +34,7 @@ export const HOOK_CURL_CONFIG_FILE = "helyx-hook-curl.conf";
 
 /** The contents of that config file for a given token. */
 export function curlConfigFor(token: string): string {
-  return `header = "x-helyx-hook-token: ${token}"\n`;
+  return `header = "${HOOK_TOKEN_HEADER}: ${token}"\n`;
 }
 
 export interface TokenStore {

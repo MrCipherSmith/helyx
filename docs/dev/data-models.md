@@ -383,7 +383,7 @@ Migration v40.
 **Indexes:** `name`, `(status, last_used_at DESC)`, `source_session_id`.
 
 **Written by:** `propose_skill` MCP tool, curator.
-**Read by:** `list_agent_skills`, `skill_view`, `save_skill` MCP tools, curator.
+**Read by:** `list_agent_skills`, `skill_view` MCP tools, curator.
 
 ---
 

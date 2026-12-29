@@ -38,8 +38,8 @@ Modules: [bot](modules.md#bot) · [channel](modules.md#channel) · [mcp](modules
 Complete API surface reference for all integration points.
 
 - **Part 1: Telegram Bot Commands** — all commands grouped by category (session, memory, projects, forum, monitoring, admin, model, codex, onboarding) with arguments and descriptions
-- **Part 2: MCP Tools — stdio channel adapter** — all 18 tools exposed by `channel.ts` with full parameter schemas; runs on host, delivers messages into Claude Code
-- **Part 3: MCP Tools — HTTP Docker server** — all 19 tools exposed by the `mcp/` server over StreamableHTTP/SSE; runs in Docker, receives tool calls from Claude Code; notes differences from the stdio adapter
+- **Part 2: MCP Tools — stdio channel adapter** — all 17 tools exposed by `channel.ts` with full parameter schemas; runs on host, delivers messages into Claude Code
+- **Part 3: MCP Tools — HTTP Docker server** — all 18 tools exposed by the `mcp/` server over StreamableHTTP/SSE; runs in Docker, receives tool calls from Claude Code; notes differences from the stdio adapter
 - **Part 4: Dashboard REST API** — all `/api/*` endpoints grouped by resource (auth, overview, sessions, logs, memories, projects, permissions, process health, git, SSE events, health check)
 - **Part 5: WebApp Mini App API** — Telegram Mini App authentication flow and WebApp-specific endpoints
 

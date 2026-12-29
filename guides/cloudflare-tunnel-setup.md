@@ -52,15 +52,20 @@ This guide covers everything from buying a domain to making your local bot acces
    ```
    > If you get a "Record already exists" error, go to Cloudflare Dashboard → DNS → Records and delete the existing CNAME for `helyx` first.
 
+   > Publish only the paths Telegram needs. Everything else on this port, `/mcp` first of all, is meant for your own machine.
+
 2. **Configure Zero Trust (The "Bridge"):**
    - Go to [Zero Trust Dashboard](https://one.dash.cloudflare.com/) → Networks → Tunnels.
    - Click your tunnel → Configure → Public Hostname.
    - Click **Add a public hostname**:
      - Subdomain: `helyx`
      - Domain: `yourdomain.com`
+     - Path: `^/telegram/webhook$`
      - Type: `HTTP`
      - URL: `localhost:3847`
    - Click Save.
+   - **Only if you use the Mini App or the dashboard:** add the same hostname again with the path `^/(webapp|api)(/|$)`. Both require a Telegram login.
+   - Leave no entry with an empty path. The tunnel's last rule should answer 404 (the default).
 
 ---
 
@@ -70,8 +75,9 @@ This guide covers everything from buying a domain to making your local bot acces
    Ensure your `docker-compose.yml` has the port mapped:
    ```yaml
    ports:
-     - "3847:3847"
+     - "127.0.0.1:3847:3847"
    ```
+   Keep the `127.0.0.1`: without it the port is open to your whole network, tunnel or not.
 
 2. **Start the Tunnel:**
    ```bash
@@ -120,11 +126,14 @@ Once the tunnel is active, switch the bot from polling to webhook:
 ## Test your Setup
 
 ```bash
-# Health check through the tunnel
-curl https://helyx.yourdomain.com/health
+# On the server itself
+curl http://localhost:3847/health
+
+# From anywhere: /mcp must NOT be reachable. Expect 404 (or 403).
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://helyx.yourdomain.com/mcp
 ```
 
-You should see:
+The first command should print:
 ```json
 {"status":"ok","db":"connected","uptime":...,"sessions":...}
 ```
