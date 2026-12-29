@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### feat: review findings in Telegram, per project
+
+- The automatic review of a settled branch now posts a card with the findings
+  themselves: severity, file and line, and who reported them. **Fix** hands
+  them to the project's session, **Skip** dismisses them and keeps them out of
+  the next review of that branch, **Full report** sends the reviewers' answers
+  as a file.
+- Reviews run per project, each against its own trunk (`main`, `master` or
+  whatever the remote calls it). Turn projects on in `/reviewers_auto`. They are
+  off by default because the project's diff goes to every enabled reviewer; the
+  helyx checkout stays on, as before.
+- The card goes to the project's topic, or to the supervisor topic without one.
+
+**Upgrade with `helyx full-restart`**: the bot applies the migration and answers
+the buttons, the host's supervisor posts the cards.
+
 ### fix: findings of the December 2026 project review
 
 **Upgrade with `helyx full-restart`.** `/mcp` now requires a token, and the

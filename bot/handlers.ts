@@ -118,6 +118,7 @@ import {
   handleReviewersRemove,
   handleReviewersStatus,
 } from "./commands/reviewers.ts";
+import { handleReviewersAuto } from "./commands/review-card.ts";
 import { handleVoice, handlePhoto, handleDocument, handleVideo, handleVideoNote, handleSticker } from "./media.ts";
 import { handleCallbackQuery } from "./callbacks.ts";
 import { handleText } from "./text-handler.ts";
@@ -226,6 +227,7 @@ export function registerHandlers(b: Bot): void {
   b.command("reviewers_add", handleReviewersAdd);
   b.command("reviewers_remove", handleReviewersRemove);
   b.command("reviewers_default", handleReviewersDefault);
+  b.command("reviewers_auto", handleReviewersAuto);
 
   // System control
   b.command("system", handleSystem);

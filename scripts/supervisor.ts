@@ -37,7 +37,19 @@ import { clearCache } from "../memory/short-term.ts";
 import { ErrorWindow } from "../utils/error-stream.ts";
 import { getReviewerStatuses, type ReviewerStatus } from "../services/reviewer-service.ts";
 import { persistReviewRun, scheduledReviewDecision, type ScheduledReviewState } from "../services/review-artifacts.ts";
-import { runReviewers, gitReviewDiff } from "../services/reviewer-service.ts";
+import { runReviewers, projectReviewDiff, defaultBranchOf } from "../services/reviewer-service.ts";
+import {
+  autoReviewTargets,
+  buildCardDraft,
+  createReviewCard,
+  dismissedTitles,
+  renderReviewCard,
+  reviewCardKeyboard,
+  scheduledReviewRequest,
+  setCardMessage,
+  type ReviewCardDraft,
+  type ReviewTarget,
+} from "../services/review-card.ts";
 import { TranscriptTail, claudeConfigRoot, declaredCwd, MAX_CANDIDATES } from "../utils/transcript-locate.ts";
 import {
   decideCrossing,
@@ -2458,13 +2470,32 @@ export async function checkReviewerHealth(deps: ReviewerHealthDeps): Promise<voi
   }
 }
 
+/** A path as one shell word. */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
 /** The real world, for Loop 11. Separated so the loop itself is testable, and exported so this one is too. */
-export function scheduledReviewDeps(sql: postgres.Sql, runShell: RunShell): ScheduledReviewDeps {
+export function scheduledReviewDeps(
+  sql: postgres.Sql,
+  runShell: RunShell,
+  target: ReviewTarget = { projectId: null, name: "helyx", path: BOT_DIR, topicId: null },
+): ScheduledReviewDeps {
+  // The checkout helyx runs from keeps the key it had before projects had their own.
+  const stateKey = target.path === BOT_DIR ? REVIEW_STATE_KEY : `${REVIEW_STATE_KEY}:${target.projectId}`;
+  // A failed git command prints its complaint; read as a branch name, it would
+  // pass for one.
+  const git = async (args: string): Promise<string> => {
+    const { ok, output } = await runShell(`git -C ${shellQuote(target.path)} ${args}`);
+    return ok ? output.trim() : "";
+  };
   return {
-    branch: async () => (await runShell("git rev-parse --abbrev-ref HEAD")).output.trim(),
-    diff: async () => gitReviewDiff(),
+    branch: () => git("rev-parse --abbrev-ref HEAD"),
+    defaultBranch: () => defaultBranchOf(target.path),
+    diff: () => projectReviewDiff(target.path),
+    dismissed: (branch) => dismissedTitles(sql, target.projectId, branch),
     loadState: async () => {
-      const rows = await sql`SELECT value FROM bot_config WHERE key = ${REVIEW_STATE_KEY}`.catch(() => []);
+      const rows = await sql`SELECT value FROM bot_config WHERE key = ${stateKey}`.catch(() => []);
       try {
         return JSON.parse((rows as any[])[0]?.value ?? "{}") as ScheduledReviewState;
       } catch {
@@ -2473,31 +2504,74 @@ export function scheduledReviewDeps(sql: postgres.Sql, runShell: RunShell): Sche
     },
     saveState: async (state) => {
       await sql`
-        INSERT INTO bot_config (key, value) VALUES (${REVIEW_STATE_KEY}, ${JSON.stringify(state)})
+        INSERT INTO bot_config (key, value) VALUES (${stateKey}, ${JSON.stringify(state)})
         ON CONFLICT (key) DO UPDATE SET value = ${JSON.stringify(state)}, updated_at = now()
       `.catch(() => {});
     },
-    runReview: async (prompt, diff) => {
+    runReview: async (prompt, diff, branch) => {
       const started = Date.now();
-      const result = await runReviewers(prompt, async () => diff);
-      const branch = (await runShell("git rev-parse --abbrev-ref HEAD")).output.trim();
-      const head = (await runShell("git rev-parse HEAD")).output.trim();
-      const artifact = await persistReviewRun(result, {
+      const head = await git("rev-parse HEAD");
+      const result = await runReviewers(prompt, async () => diff, target.path);
+      await persistReviewRun(result, {
         trigger: "scheduled",
+        project: target.name,
         prompt,
         git: { branch, head, mergeBase: "", diffBytes: Buffer.byteLength(diff, "utf-8") },
         startedAt: started,
         finishedAt: Date.now(),
       });
-      const ok = result.reports.filter((r) => r.ok).length;
-      return {
-        artifactDir: artifact?.dir ?? null,
-        summary: `${ok} из ${result.reports.length} ревьюеров ответили`,
-      };
+      return buildCardDraft(result, { projectId: target.projectId, projectName: target.name, branch, head });
     },
-    note: (message) => console.error(`[supervisor] ${message}`),
-    post: async (text) => { await sendAlert(text); },
+    note: (message) => console.error(`[supervisor] ${target.name}: ${message}`),
+    post: (draft) => postReviewCard(sql, draft, target.topicId),
   };
+}
+
+/**
+ * Store the card and send it to the project's own topic.
+ *
+ * Falls back to the supervisor topic when the project has none, and also when
+ * its topic refuses the message: a deleted topic must not swallow a review.
+ */
+export async function postReviewCard(sql: postgres.Sql, draft: ReviewCardDraft, topicId: number | null): Promise<void> {
+  const { card, superseded } = await createReviewCard(sql, draft);
+
+  const places: Array<{ chat: string; topic: number | null }> = [];
+  if (topicId) {
+    const rows = await sql`SELECT value FROM bot_config WHERE key = 'forum_chat_id'`.catch(() => []);
+    const forumChat = (rows as any[])[0]?.value as string | undefined;
+    if (forumChat) places.push({ chat: forumChat, topic: topicId });
+  }
+  if (SUPERVISOR_CHAT_ID) places.push({ chat: SUPERVISOR_CHAT_ID, topic: SUPERVISOR_TOPIC_ID || null });
+
+  let sent = false;
+  for (const { chat, topic } of BOT_TOKEN ? places : []) {
+    const result = await tgPost("sendMessage", {
+      chat_id: chat,
+      text: renderReviewCard(card),
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: reviewCardKeyboard(card) },
+      ...(topic ? { message_thread_id: topic } : {}),
+    }).catch(() => null);
+    const messageId = result?.result?.message_id;
+    if (!messageId) continue;
+    await setCardMessage(sql, card.id, chat, messageId);
+    sent = true;
+    break;
+  }
+  if (!sent) throw new Error("Telegram did not accept the review card");
+
+  // After the new card is up, so there is never a moment with neither.
+  for (const old of superseded) {
+    if (!old.chatId || !old.messageId) continue;
+    await tgPost("editMessageText", {
+      chat_id: old.chatId,
+      message_id: old.messageId,
+      text: renderReviewCard(old),
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: reviewCardKeyboard(old) },
+    }).catch(() => null);
+  }
 }
 
 // --- Loop 11: a review nobody asked for ---
@@ -2512,14 +2586,21 @@ export function scheduledReviewDeps(sql: postgres.Sql, runShell: RunShell): Sche
  * Deliberately not a git hook. `REVIEW_TIMEOUT_MS` is ten minutes; a `pre-push`
  * that can hold a push for that long is disabled within a week, and then
  * nothing runs at all. This observes the work instead of standing in front of
- * it: it writes a file and posts one message, and it cannot block a push, a
+ * it: it writes a file and posts one card, and it cannot block a push, a
  * commit or a container.
+ *
+ * Each project keeps its own state, so work in one never counts as a change in
+ * another. Which projects take part is `autoReviewTargets`' decision.
  */
 export const REVIEW_STATE_KEY = "review_state";
 
 export interface ScheduledReviewDeps {
   branch: () => Promise<string>;
+  /** The branch that is never reviewed: a merge has already happened there. */
+  defaultBranch: () => Promise<string>;
   diff: () => Promise<string>;
+  /** Findings the operator dismissed on this branch, so they are not reported twice. */
+  dismissed: (branch: string) => Promise<string[]>;
   loadState: () => Promise<ScheduledReviewState>;
   saveState: (state: ScheduledReviewState) => Promise<void>;
   /**
@@ -2527,9 +2608,9 @@ export interface ScheduledReviewDeps {
    * loop hashed one snapshot and the runner fetched another, so the hash
    * recorded as reviewed could describe a diff nobody had reviewed.
    */
-  runReview: (prompt: string, diff: string) => Promise<{ artifactDir: string | null; summary: string }>;
+  runReview: (prompt: string, diff: string, branch: string) => Promise<ReviewCardDraft>;
   note: (message: string) => void;
-  post: (text: string) => Promise<void>;
+  post: (draft: ReviewCardDraft) => Promise<void>;
 }
 
 /** Stable, cheap, and it only has to detect change. */
@@ -2539,11 +2620,13 @@ export function diffHash(diff: string): string {
 
 export async function maybeRunScheduledReview(deps: ScheduledReviewDeps): Promise<void> {
   let branch: string;
+  let defaultBranch: string;
   let diff: string;
   let hash: string;
   let state: ScheduledReviewState;
   try {
     branch = await deps.branch();
+    defaultBranch = await deps.defaultBranch();
     // One snapshot, hashed and reviewed. Reading it twice was how the recorded
     // hash could end up describing a diff that was never looked at.
     diff = await deps.diff();
@@ -2557,7 +2640,7 @@ export async function maybeRunScheduledReview(deps: ScheduledReviewDeps): Promis
   const now = Date.now();
   const decision = scheduledReviewDecision({
     branch,
-    defaultBranch: "main",
+    defaultBranch,
     diffHash: hash,
     state,
     now,
@@ -2572,12 +2655,10 @@ export async function maybeRunScheduledReview(deps: ScheduledReviewDeps): Promis
 
   await deps.saveState({ ...state, lastSeenHash: hash, running: true, runningSince: now });
 
-  let result: { artifactDir: string | null; summary: string };
+  let draft: ReviewCardDraft;
   try {
-    result = await deps.runReview(
-      `Scheduled review of branch ${branch}. Report only real defects in the change itself.`,
-      diff,
-    );
+    const dismissed = await deps.dismissed(branch).catch(() => []);
+    draft = await deps.runReview(scheduledReviewRequest(branch, dismissed), diff, branch);
   } catch (err: any) {
     // The flag must not survive a failure, or the loop never runs again. The
     // hash is not recorded as reviewed, because it was not.
@@ -2593,14 +2674,30 @@ export async function maybeRunScheduledReview(deps: ScheduledReviewDeps): Promis
   await deps.saveState({ lastSeenHash: hash, lastReviewedHash: hash, running: false });
 
   try {
-    await deps.post(
-      `🔍 <b>Ревью ветки</b> <code>${escapeHtml(branch)}</code>\n${escapeHtml(result.summary)}` +
-        (result.artifactDir ? `\n<code>${escapeHtml(result.artifactDir)}</code>` : ""),
-    );
+    await deps.post(draft);
   } catch (err: any) {
     // The review happened and its artifact is on disk; only the announcement
     // failed, and announcing it twice would be worse than not at all.
     deps.note(`scheduled review: could not post the result: ${err?.message ?? String(err)}`);
+  }
+}
+
+/**
+ * One pass over every project that takes part, one at a time.
+ *
+ * In sequence, because each review already runs every reviewer at once and they
+ * all draw on the same quotas.
+ */
+export async function runScheduledReviews(
+  sql: postgres.Sql,
+  runShell: RunShell,
+  review: (target: ReviewTarget) => Promise<void> =
+    (target) => maybeRunScheduledReview(scheduledReviewDeps(sql, runShell, target)),
+): Promise<void> {
+  for (const target of await autoReviewTargets(sql, BOT_DIR)) {
+    await review(target).catch((err: any) => {
+      console.error(`[supervisor] ${target.name}: scheduled review failed: ${err?.message ?? String(err)}`);
+    });
   }
 }
 
@@ -3052,8 +3149,8 @@ export function startSupervisor(sql: postgres.Sql, runShell: RunShell): void {
     const scheduledReviewTimer = setInterval(() => {
       if (scheduledReviewRunning) return;
       scheduledReviewRunning = true;
-      maybeRunScheduledReview(scheduledReviewDeps(sql, runShell))
-        .catch(() => {})
+      runScheduledReviews(sql, runShell)
+        .catch((err: any) => { console.error(`[supervisor] scheduled reviews: ${err?.message ?? String(err)}`); })
         .finally(() => { scheduledReviewRunning = false; });
     }, 15 * 60_000);
     scheduledReviewTimer.unref?.();

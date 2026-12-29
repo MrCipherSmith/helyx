@@ -93,6 +93,10 @@ export const defaultCallbackHandlers: CallbackHandlers = {
     const { handleRestartGrantCallback } = await import("./commands/restart-grant.ts");
     return handleRestartGrantCallback(ctx);
   },
+  "review-card": async (ctx, data) => {
+    const { handleReviewCardCallback } = await import("./commands/review-card.ts");
+    return handleReviewCardCallback(ctx, data);
+  },
 };
 
 export async function handleCallbackQuery(
