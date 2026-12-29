@@ -38,6 +38,10 @@ Dashboard and setup:
   speech, not only before a remote voice reads it. If the check finds something
   or cannot run (`keryx` is not installed), the text is read as it is by the
   local voice. `EXTERNAL_BOUNDARY_SCAN_ENABLED=false` turns the check off.
+- The Docker image now includes the `keryx` scanner that this check runs. The
+  container had none, so its checks always failed closed: remote voices and
+  auxiliary LLM calls made by the bot were withheld. They work again for text
+  that passes. The image grows by about 41 MB.
 - A private chat with no session selected asks you to choose one instead of
   sending the message to the LLM. **To keep chatting with the LLM, send
   `/standalone` once after upgrading.**

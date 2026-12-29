@@ -33,3 +33,7 @@ piper/voices
 # Local run artifacts — no reason to ship.
 logs
 graphify-out
+
+# keryx's per-install signing key and state. Generated at runtime; a locally
+# built image must not carry the host's.
+.metaproject/data/security/raw
