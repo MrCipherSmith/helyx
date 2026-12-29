@@ -15,7 +15,7 @@ import { sql } from "../memory/db.ts";
 import { parseHookInput, denyWithAnswers, denyOnTimeout, ANSWER_TIMEOUT_MS, type Answer } from "../utils/ask-question.ts";
 
 import { readOrCreateToken, tokenMatches } from "../utils/hook-token.ts";
-import { summaryFor } from "../utils/turn-summary.ts";
+import { summaryFor, httpReplyDeliveredIn } from "../utils/turn-summary.ts";
 import { maybeAttachVoiceRaw } from "../utils/tts.ts";
 import { existsSync, readFileSync, writeFileSync, chmodSync } from "fs";
 
@@ -358,7 +358,16 @@ export async function deliverTurnSummary(
   }
 
   const summary = summaryFor(transcript);
-  if (!summary) return;
+  if (!summary) {
+    // The session answered through the HTTP `reply`. Nothing is left to say,
+    // but that tool cannot reach the status in the channel process, so the
+    // close is this hook's to send.
+    if (httpReplyDeliveredIn(transcript)) {
+      const answered = await resolveTarget(deps.sql, { sessionId: "", cwd: projectPath });
+      if (answered) await publishTurnClosed(deps, answered.sessionId, answered.chatId);
+    }
+    return;
+  }
 
 
   // The same resolution the question hook uses: by working directory, to the
@@ -415,9 +424,13 @@ export async function deliverTurnSummary(
   // operator sends next behind it until the response guard notices the queue
   // — five to ten minutes later. That wait is what the operator sees as the
   // dialogue hanging after an answer has already arrived.
+  await publishTurnClosed(deps, target.sessionId, target.chatId);
+}
+
+async function publishTurnClosed(deps: TurnSummaryDeps, sessionId: number, chatId: string | number): Promise<void> {
   const closedAt = (deps.now ?? Date.now)();
   await deps.sql`
-    SELECT pg_notify(${`turn_closed_${target.sessionId}`}, ${`${target.chatId}:${closedAt}`})
+    SELECT pg_notify(${`turn_closed_${sessionId}`}, ${`${chatId}:${closedAt}`})
   `.catch(() => {});
 }
 
