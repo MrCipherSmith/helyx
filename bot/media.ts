@@ -13,7 +13,7 @@ import { appendLog } from "../utils/stats.ts";
 import { getBotRef, setPendingInput } from "./handlers.ts";
 import { maybeAttachVoice } from "../utils/tts.ts";
 import { getForumChatId } from "./forum-cache.ts";
-import { replyInThread } from "./format.ts";
+import { NO_SESSION_SELECTED, replyInThread } from "./format.ts";
 import { enqueueForTopic, topicQueueKey, getQueueDepth } from "./topic-queue.ts";
 import { attachmentFor, isImage, fitsInline, anthropicImageMime } from "../utils/media-attachment.ts";
 import { extractReplyContext, renderReplyContext, type MessageWithReply, type ReplyContext } from "../utils/reply-context.ts";
@@ -58,6 +58,13 @@ export function setMediaDeps(next: Partial<MediaDeps>): () => void {
   return () => { deps = previous; };
 }
 
+/** Why nothing can take this chat's messages. */
+function undeliverable(route: { mode: string }): string {
+  return route.mode === "unselected"
+    ? NO_SESSION_SELECTED
+    : "⚠️ Топик не привязан ни к одной сессии.\nИспользуй /project_add чтобы зарегистрировать проект для этого топика.";
+}
+
 /**
  * Deliver a downloaded file to Claude (cli queue or standalone LLM).
  *
@@ -86,7 +93,9 @@ export async function deliverMedia(
   const fromUser = ctx.from?.username ?? ctx.from?.first_name ?? "user";
   const text = `${description}: ${caption}\n[file: ${hostPath}]`;
 
-  if (route.mode === "cli") {
+  // A session that is restarting gets the file when it is back. It used to fall
+  // through to the LLM below, which is not who the file was for.
+  if (route.mode === "cli" || (route.mode === "disconnected" && route.sessionId !== 0)) {
     const facts = { description, mimeType, hostPath, filename, caption };
     // Read only when it could be inlined. Pulling a 40 MB video into memory to
     // decide it is not an image would be the cost of asking the question in
@@ -119,6 +128,14 @@ export async function deliverMedia(
         WHERE message_id IS NOT NULL AND message_id != '' AND message_id != 'tool'
       DO NOTHING
     `;
+    if (route.mode === "disconnected") {
+      await replyInThread(ctx, `⏳ Сессия ${route.sessionName ?? `#${route.sessionId}`} перезапускается. Файл в очереди — доставлю автоматически.`);
+    }
+    return;
+  }
+
+  if (route.mode !== "standalone") {
+    await replyInThread(ctx, undeliverable(route));
     return;
   }
 
@@ -192,6 +209,11 @@ async function handleMedia(
 
   const route = await routeMessage(chatId, isForumMessage ? forumTopicId : undefined);
   const replyContext = extractReplyContext(ctx.message as MessageWithReply | undefined);
+
+  if (route.mode !== "cli" && route.mode !== "standalone" && route.sessionId === 0) {
+    await replyInThread(ctx, undeliverable(route));
+    return;
+  }
 
   await ctx.replyWithChatAction("typing");
 
@@ -269,11 +291,8 @@ export async function handleVoice(ctx: Context): Promise<void> {
   appendLog(route.sessionId, chatId, "voice", `received ${voice.duration}s, route=${route.mode}`);
 
   // No mapped session — can't transcribe or queue (nothing to deliver to)
-  if (route.mode === "disconnected" && route.sessionId === 0) {
-    await replyInThread(ctx,
-      `⚠️ Топик не привязан ни к одной сессии.\n` +
-      `Используй /project_add чтобы зарегистрировать проект для этого топика.`,
-    );
+  if (route.mode !== "cli" && route.mode !== "standalone" && route.sessionId === 0) {
+    await replyInThread(ctx, undeliverable(route));
     return;
   }
 

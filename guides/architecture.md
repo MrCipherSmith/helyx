@@ -75,7 +75,7 @@ helyx/
 │
 ├── sessions/                # Session lifecycle and routing
 │   ├── manager.ts           # SessionManager — in-memory registry, DB sync
-│   ├── router.ts            # routeMessage() → { mode: "cli"|"standalone"|"disconnected" }
+│   ├── router.ts            # routeMessage() → { mode: "cli"|"standalone"|"disconnected"|"unselected" }
 │   └── delete.ts            # deleteSessionCascade() — removes all related rows
 │
 ├── memory/                  # Memory and knowledge subsystems

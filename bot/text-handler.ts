@@ -9,7 +9,7 @@ import { sql } from "../memory/db.ts";
 import { appendLog } from "../utils/stats.ts";
 import { pendingInput, clearPendingInput, pendingToolInput, clearPendingTool, pendingScope, getBotRef } from "./handlers.ts";
 import { getSwitchContext, clearSwitchContext } from "./switch-cache.ts";
-import { replyInThread, escapeHtml } from "./format.ts";
+import { NO_SESSION_SELECTED, replyInThread, escapeHtml } from "./format.ts";
 import { recordTypedAnswer, type AnswerScope } from "../services/ask-question.ts";
 import { answerToast } from "../utils/ask-question.ts";
 import { sendTelegramMessage, editTelegramMessage } from "../channel/telegram.ts";
@@ -141,6 +141,11 @@ export async function handleText(ctx: Context): Promise<void> {
   logger.debug({ phase: "text-handler", step: "route-done", chatId, mode: route.mode, elapsedMs: Date.now() - t0 }, "perf");
 
   appendLog(route.sessionId, chatId, "route", `mode=${route.mode}, session=#${route.sessionId}`);
+
+  if (route.mode === "unselected") {
+    await replyInThread(ctx, NO_SESSION_SELECTED);
+    return;
+  }
 
   if (route.mode === "disconnected") {
     const sessionLabel = escapeHtml(route.sessionName ?? `#${route.sessionId}`);
