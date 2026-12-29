@@ -194,7 +194,14 @@ describeWithDb("with a database", () => {
       writeFileSync(join(bin, "docker"), `#!/bin/bash
 if [ "$1" = ps ]; then echo helyx-postgres-1; exit; fi
 shift; [ "$1" = -i ] && shift; shift
-[ "$1" = pg_dump ] && echo "pg_dump: warning: noise" >&2
+if [ "$1" = pg_dump ]; then
+  echo "pg_dump: warning: noise" >&2
+  # The container's pg_dump always matches its server. This machine's may be
+  # newer, and since 17 it sets a parameter that older servers do not know.
+  set -o pipefail
+  "$@" | sed '/^SET transaction_timeout = 0;$/d'
+  exit
+fi
 exec "$@"
 `);
       chmodSync(join(bin, "docker"), 0o755);
