@@ -13,6 +13,8 @@ dashboard/webapp/dist
 .env.*
 !.env.example
 .git
+.mcp.json
+.helyx-channel.mcp.json
 .claude
 *.log
 downloads

@@ -244,15 +244,6 @@ Distill a session transcript into a new `SKILL.md` and send an approval message 
 | `body` | string | No | Explicit SKILL.md body (skips distillation if provided) |
 | `chat_id` | string | No | Telegram chat ID for the approval message |
 
-### `save_skill`
-
-Approve or reject a proposed skill by its ID.
-
-| Parameter | Type | Required | Description |
-|---|---|---|---|
-| `skill_id` | number | Yes | Skill ID returned by `propose_skill` |
-| `approved` | boolean | Yes | `true` to approve, `false` to reject |
-
 ### `list_agent_skills`
 
 List all active agent-created skills. No parameters.
@@ -273,9 +264,9 @@ Get recent curator run history.
 
 ## Part 3: MCP Tools — HTTP Docker Server
 
-The HTTP MCP server (`mcp/`) runs **inside the Docker container** on port 3847. Claude Code connects to it over `POST /mcp` (StreamableHTTP transport). Access is restricted to loopback and Docker bridge networks (`172.16.0.0/12`); no external callers can reach this surface.
+The HTTP MCP server (`mcp/`) runs **inside the Docker container** on port 3847. Claude Code connects to it over `POST /mcp` (StreamableHTTP transport). Access requires a direct connection from loopback or a Docker bridge network (`172.16.0.0/12`) and the installation's token in the `x-helyx-hook-token` header; requests that arrive through a proxy or tunnel are refused. `helyx mcp-register` sets the header up.
 
-The HTTP server exposes **19 tools**. 16 are shared with the stdio adapter; the HTTP server adds `list_sessions`, `session_info`, and `set_session_name`, while the stdio adapter has `update_status` and `send_poll` instead. Schemas for the shared tools have additional parameters available here. Key differences:
+The HTTP server exposes **18 tools**. 15 are shared with the stdio adapter; the HTTP server adds `list_sessions`, `session_info`, and `set_session_name`, while the stdio adapter has `update_status` and `send_poll` instead. Schemas for the shared tools have additional parameters available here. Key differences:
 
 - `remember` accepts a `source` parameter (`telegram`, `cli`, or `api`).
 - `recall` accepts `type` and `tags` filters (not just `query` + `limit`).
@@ -402,13 +393,6 @@ Call this at the start of a session to associate a human-readable name and proje
 | `body` | string | No | Explicit SKILL.md body |
 | `chat_id` | string | No | Telegram chat ID for approval |
 
-#### `save_skill`
-
-| Parameter | Type | Required | Description |
-|---|---|---|---|
-| `skill_id` | number | Yes | Skill ID from `propose_skill` |
-| `approved` | boolean | Yes | Approve or reject |
-
 #### `list_agent_skills`
 
 No parameters.
@@ -512,7 +496,7 @@ State-changing requests (non-GET/HEAD) also enforce CSRF protection: the `Origin
 | `GET` | `/api/permissions/stats?session_id=&days=N` | Approval/denial stats by tool (summary + `top_tools` array). |
 | `GET` | `/api/permissions/:id` | Pending permissions for a specific session. |
 | `POST` | `/api/permissions/:id/respond` | Respond to a permission request. Body: `{ response: "allow" \| "deny" }`. |
-| `POST` | `/api/permissions/:id/always` | Always allow this tool. Writes a `ToolName(*)` pattern to `settings.local.json` for the relevant project. |
+| `POST` | `/api/permissions/:id/always` | Allow and remember for this project. Bash is remembered as that exact command, other tools as `ToolName(*)`. `remembered` is `false` when the request can only be allowed once. |
 
 ### Process Health
 

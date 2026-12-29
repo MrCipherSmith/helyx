@@ -73,6 +73,8 @@ export class SessionManager {
   sessionName: string;
   private leaseOwner: string;
   private leaseAcquired = false;
+  /** Another process took the lease from this one. */
+  private leaseLost = false;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private ctx: SessionContext) {
@@ -110,9 +112,29 @@ export class SessionManager {
     if (result.length === 0) {
       channelLogger.warn({ sessionId: this.sessionId, owner: this.leaseOwner }, "lease lost — another process took ownership, shutting down");
       this.leaseAcquired = false;
+      this.leaseLost = true;
       return false;
     }
     return true;
+  }
+
+  /**
+   * Hand back messages a previous channel claimed and never delivered.
+   *
+   * A claim has no expiry, so a channel that died between claiming a batch and
+   * delivering it left those rows invisible to every later poll. Holding the
+   * lease is what makes this safe: no other process is polling this session.
+   */
+  async releaseOrphanedClaims(): Promise<number> {
+    if (!this.leaseAcquired || this.sessionId === null) return 0;
+    const result = await this.ctx.sql`
+      UPDATE message_queue SET claimed_at = NULL
+      WHERE session_id = ${this.sessionId} AND delivered = false AND claimed_at IS NOT NULL
+    `;
+    if (result.count > 0) {
+      channelLogger.warn({ sessionId: this.sessionId, count: result.count }, "released claims left by a previous channel");
+    }
+    return result.count;
   }
 
   private async releaseLease(): Promise<void> {
@@ -302,6 +324,9 @@ export class SessionManager {
 
   async markDisconnected(): Promise<void> {
     if (this.sessionId === null) return;
+    // The session belongs to whoever took the lease. Marking it inactive here
+    // would switch off the successor, not this process.
+    if (this.leaseLost) return;
     await this.triggerSummarize();
     try {
       const newStatus: SessionStatus = this.ctx.channelSource === "remote" ? "inactive" : "terminated";

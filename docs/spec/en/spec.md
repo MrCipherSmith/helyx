@@ -438,7 +438,6 @@ Features:
 | `scan_project_knowledge` | HTTP + stdio | `project_path?` | Scan project files and extract facts into memory |
 | `skill_view` | HTTP + stdio | `skill_name` | View a skill from the knowledge base |
 | `propose_skill` | HTTP + stdio | `name`, `content`, `description?` | Propose a new reusable skill for human approval |
-| `save_skill` | HTTP + stdio | `name`, `content`, `description?` | Save an approved skill directly |
 | `list_agent_skills` | HTTP + stdio | (none) | List all approved skills available for use |
 | `curator_run` | HTTP + stdio | (none) | Trigger the weekly skills curator agent manually |
 | `curator_status` | HTTP + stdio | (none) | Get the status of the last curator run |

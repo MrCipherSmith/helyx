@@ -493,6 +493,7 @@ Data:
   helyx sessions           List active sessions
   helyx prune              Remove stale sessions (interactive)
   helyx backup             Database backup
+  helyx restore <file>     Restore the database from a backup
   helyx cleanup [--dry-run]   Clean old queue, logs, stats (--dry-run to preview)
 
 Tmux:
@@ -784,6 +785,16 @@ helyx backup     # manual backup
 ```
 
 Backups saved to `~/backups/helyx/` (gzipped, last 7 retained).
+
+To restore one, stop everything that uses the database first:
+
+```bash
+helyx down && docker compose stop bot
+helyx restore ~/backups/helyx/helyx_20260101_030000.sql.gz
+helyx full-restart
+```
+
+The backup is loaded into a scratch database and swapped in only if it loads completely. The replaced database is kept until you drop it.
 
 ## Tech Stack
 

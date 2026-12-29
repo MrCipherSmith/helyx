@@ -209,7 +209,7 @@ Top commands per category. Full reference: [api-reference.md](api-reference.md)
 
 Claude Code connects to two MCP servers simultaneously. Both expose overlapping tool sets so Claude can use whichever transport is convenient.
 
-**stdio transport (`channel/`, host)** — 19 tools including `reply`, `remember`, `recall`, `update_status`, `send_poll`, `propose_skill`, `save_skill`, `curator_run`, and permission gating.
+**stdio transport (`channel/`, host)** — 17 tools including `reply`, `remember`, `recall`, `update_status`, `send_poll`, `propose_skill`, `curator_run`, and permission gating.
 
 **HTTP transport (`mcp/`, Docker :3847)** — 18 tools including all the above plus `set_session_name`, `list_sessions`, and `session_info`. The `set_session_name` call links both transports to the same DB session record.
 

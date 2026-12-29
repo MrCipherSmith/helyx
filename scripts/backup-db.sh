@@ -1,7 +1,7 @@
 #!/bin/bash
 # Daily PostgreSQL backup for Helyx.
-# Usage: scripts/backup-db.sh
-# Cron:  0 3 * * * /home/altsay/bots/helyx/scripts/backup-db.sh
+# Usage: scripts/backup-db.sh   (restore with scripts/restore-db.sh)
+# Cron:  0 3 * * * $HOME/bots/helyx/scripts/backup-db.sh
 #
 # Keeps last 7 backups, gzipped.
 #
@@ -11,13 +11,15 @@
 
 set -o pipefail
 
-BACKUP_DIR="${BACKUP_DIR:-/home/altsay/backups/helyx}"
+BACKUP_DIR="${BACKUP_DIR:-$HOME/backups/helyx}"
 PG_CONTAINER="${PG_CONTAINER:-helyx-postgres-1}"
 DB_USER="${DB_USER:-helyx}"
 DB_NAME="${DB_NAME:-helyx}"
 KEEP_DAYS=7
 
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+# A dump holds every conversation and stored key.
+umask 077
 mkdir -p "$BACKUP_DIR"
 
 echo "[backup] Starting at $(date)"
@@ -29,11 +31,11 @@ if ! docker ps --format '{{.Names}}' | grep -q "^${PG_CONTAINER}$"; then
 fi
 
 OUT="$BACKUP_DIR/${DB_NAME}_${TIMESTAMP}.sql.gz"
-# Merge stderr into the pipe so cron / log collectors see pg_dump warnings
-# (e.g. "WARNING: schema permission denied for ...") that would otherwise
-# only land on the controlling terminal. `pipefail` then catches non-zero
-# exits from either pg_dump OR gzip.
-docker exec "$PG_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" --no-owner --no-acl 2>&1 \
+# pg_dump's warnings go to our own stdout for cron / log collectors, never into
+# the pipe: one line of them inside the dump makes it fail to restore.
+# `pipefail` then catches non-zero exits from either pg_dump OR gzip.
+exec 3>&1
+docker exec "$PG_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" --no-owner --no-acl 2>&3 \
   | gzip -c > "$OUT"
 RC=$?
 

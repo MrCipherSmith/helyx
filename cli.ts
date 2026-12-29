@@ -12,12 +12,13 @@
  *   bun cli.ts sessions       List active sessions
  *   bun cli.ts logs           Show bot logs
  *   bun cli.ts backup         Run database backup
+ *   bun cli.ts restore <file> Restore the database from a backup
  *   bun cli.ts cleanup        Clean old sessions and data
  *   bun cli.ts connect [dir]  Start CLI session for a project
  *   bun cli.ts mcp-register   Register MCP servers in Claude Code
  */
 
-import { existsSync, readFileSync, writeFileSync, statSync } from "fs";
+import { existsSync, readFileSync, writeFileSync, statSync, chmodSync } from "fs";
 import { resolve, basename, dirname } from "path";
 import { homedir, tmpdir } from "os";
 import { windowName, parseWindowNames, partitionByWindow } from "./sessions/tmux-windows.ts";
@@ -36,6 +37,8 @@ import { resolveMemoryMb, presetsThatFit } from "./utils/host-memory.ts";
 import { dashboardEnvLines } from "./utils/dashboard-readiness.ts";
 import { classifyCheckout, pruneStaleStopHooks } from "./utils/stop-hook.ts";
 import { ollamaProxyEnabled, ollamaProxyPort } from "./utils/ollama-proxy-settings.ts";
+import { HOOK_TOKEN_HEADER, readOrCreateToken } from "./utils/hook-token.ts";
+import { isValidProjectName } from "./utils/project-name.ts";
 import { takeRestartLease, releaseRestartLease, heldMessage } from "./utils/restart-lease.ts";
 
 // --- ANSI colors ---
@@ -74,7 +77,43 @@ const BOT_DIR = import.meta.dir;
 const CHANNEL_MCP_CONFIG_PATH = `${BOT_DIR}/.helyx-channel.mcp.json`;
 
 async function writeChannelMcpConfig(dbUrl: string, ollamaUrl: string, botToken: string): Promise<void> {
-  await Bun.write(CHANNEL_MCP_CONFIG_PATH, JSON.stringify(channelMcpConfig(BOT_DIR, dbUrl, ollamaUrl, botToken), null, 2));
+  writePrivate(CHANNEL_MCP_CONFIG_PATH, JSON.stringify(channelMcpConfig(BOT_DIR, dbUrl, ollamaUrl, botToken), null, 2));
+}
+
+/** Write a file only its owner can read. `mode` alone does not tighten a file that already exists. */
+function writePrivate(path: string, contents: string): void {
+  writeFileSync(path, contents, { mode: 0o600 });
+  chmodSync(path, 0o600);
+}
+
+/** This installation's shared secret, from the directory the bot's container also mounts. */
+function localMcpToken(): string | null {
+  return readOrCreateToken(`${process.env.HOME ?? homedir()}/.claude`, {
+    exists: existsSync,
+    read: (path) => readFileSync(path, "utf8"),
+    write: writePrivate,
+  });
+}
+
+/**
+ * Register the HTTP MCP server with the token the bot requires on `/mcp`.
+ *
+ * `HELYX_PROJECT_PATH` is expanded by Claude Code when the session starts;
+ * run-cli.sh exports it so the bot can tell which project is calling.
+ */
+async function registerHttpMcp(port: string, token: string | null): Promise<boolean> {
+  if (!token) {
+    console.log(`\n  ${c.yellow("warn:")} no helyx token available — the bot will refuse this MCP server`);
+    return false;
+  }
+  await run(["claude", "mcp", "remove", "helyx", "-s", "user"], { silent: true });
+  const config = JSON.stringify({
+    type: "http",
+    url: `http://localhost:${port}/mcp`,
+    headers: { [HOOK_TOKEN_HEADER]: token, "x-helyx-project": "${HELYX_PROJECT_PATH:-}" },
+  });
+  const added = await run(["claude", "mcp", "add-json", "-s", "user", "helyx", config]);
+  return added.ok;
 }
 
 // --- Helpers ---
@@ -727,9 +766,9 @@ async function setup() {
   // --force reached this point over an existing file: keep a copy, since .env
   // is gitignored and holds the only copy of the operator's credentials.
   if (existsSync(envPath)) {
-    writeFileSync(`${envPath}.bak`, readFileSync(envPath));
+    writePrivate(`${envPath}.bak`, readFileSync(envPath, "utf8"));
   }
-  await Bun.write(envPath, envLines.join("\n") + "\n");
+  writePrivate(envPath, envLines.join("\n") + "\n");
   done();
   if (existsSync(`${envPath}.bak`)) console.log(c.dim("  Previous .env saved as .env.bak"));
 
@@ -784,13 +823,12 @@ async function setup() {
 
   // Register MCP servers
   step("Registering MCP servers in Claude Code");
-  await run(["claude", "mcp", "remove", "helyx", "-s", "user"], { silent: true });
   // Old global registration — removed on every setup/update so a machine that
   // configured helyx before this file existed does not keep the stray entry
   // (see CHANNEL_MCP_CONFIG_PATH's comment for why global scope is the bug).
   await run(["claude", "mcp", "remove", "helyx-channel", "-s", "user"], { silent: true });
 
-  await run(["claude", "mcp", "add", "--transport", "http", "-s", "user", "helyx", `http://localhost:${port}/mcp`]);
+  await registerHttpMcp(String(port), localMcpToken());
 
   await writeChannelMcpConfig(dbUrl, "http://localhost:11434", botToken);
   done();
@@ -1242,6 +1280,11 @@ async function syncChannelToken() {
   if (!existsSync(CHANNEL_MCP_CONFIG_PATH)) return; // nothing to sync until mcp-register has run once
 
   await writeChannelMcpConfig(env.DATABASE_URL ?? "", env.OLLAMA_URL ?? "http://localhost:11434", botToken);
+  // The bot refuses `/mcp` without the token, and a registration made before
+  // that was required does not carry one.
+  if (!(await registerHttpMcp(env.PORT ?? "3847", localMcpToken()))) {
+    console.log(`  ${c.yellow("warn:")} HTTP MCP server not registered — run ${c.cyan("helyx mcp-register")}`);
+  }
   console.log(`  ${c.dim("channel token synced from .env")}`);
 }
 
@@ -1324,6 +1367,15 @@ async function backup() {
   const result = await run(["bash", `${BOT_DIR}/scripts/backup-db.sh`]);
   result.ok ? done() : fail();
   if (result.output) console.log(`  ${result.output}`);
+}
+
+/** The script asks for confirmation itself, so it needs the terminal. */
+async function restore(args: string[]) {
+  const files = args.map((a) => (a.startsWith("-") ? a : resolve(process.env.PWD ?? process.cwd(), a)));
+  const proc = Bun.spawn(["bash", `${BOT_DIR}/scripts/restore-db.sh`, ...files], {
+    stdin: "inherit", stdout: "inherit", stderr: "inherit",
+  });
+  process.exitCode = await proc.exited;
 }
 
 async function cleanup() {
@@ -1988,7 +2040,7 @@ async function tmuxAdd(dir?: string) {
   const name = customName ?? basename(projectDir);
 
   // Validate name before building SQL (guard against injection via --name flag)
-  if (!/^[a-zA-Z0-9_\-. ]+$/.test(name)) {
+  if (!isValidProjectName(name)) {
     console.log(c.red(`  Invalid project name: ${name}`));
     console.log(c.dim("  Project names may only contain letters, digits, spaces, and: _ - ."));
     process.exit(1);
@@ -2037,7 +2089,7 @@ async function tmuxRemove(name?: string) {
   }
 
   // Validate name to block SQL injection / LIKE wildcard abuse
-  if (!/^[a-zA-Z0-9_\-. ]+$/.test(name)) {
+  if (!isValidProjectName(name)) {
     console.log(c.red(`  Invalid project name: ${name}`));
     console.log(c.dim("  Project names may only contain letters, digits, spaces, and: _ - ."));
     process.exit(1);
@@ -2248,7 +2300,6 @@ async function mcpRegister() {
   const botToken = env.TELEGRAM_BOT_TOKEN ?? "";
 
   step("Removing old MCP registrations");
-  await run(["claude", "mcp", "remove", "helyx", "-s", "user"], { silent: true });
   // Old global registration — removed on every setup/update so a machine that
   // configured helyx before this file existed does not keep the stray entry
   // (see CHANNEL_MCP_CONFIG_PATH's comment for why global scope is the bug).
@@ -2256,8 +2307,7 @@ async function mcpRegister() {
   done();
 
   step("Registering HTTP MCP server");
-  await run(["claude", "mcp", "add", "--transport", "http", "-s", "user", "helyx", `http://localhost:${port}/mcp`]);
-  done();
+  (await registerHttpMcp(port, localMcpToken())) ? done() : fail();
 
   step("Writing stdio channel adapter config");
   await writeChannelMcpConfig(dbUrl, ollamaUrl, botToken);
@@ -2304,6 +2354,7 @@ async function remote() {
   const botPort = ask("Bot port on server", "3847");
   const dbPort = ask("PostgreSQL port on server", "5433");
   const botToken = ask("Telegram Bot Token (same as on server)");
+  const mcpToken = ask("Helyx MCP token (on the server: cat ~/.claude/helyx-hook-token)");
   const botPath = ask("Path to helyx on server", "/home/" + serverUser + "/bots/helyx");
 
   // Method choice
@@ -2322,13 +2373,11 @@ async function remote() {
     const registerNow = ask("Register MCP servers now? (y/n)", "y");
     if (registerNow.toLowerCase() === "y") {
       step("Removing old MCP registrations");
-      await run(["claude", "mcp", "remove", "helyx", "-s", "user"], { silent: true });
       await run(["claude", "mcp", "remove", "helyx-channel", "-s", "user"], { silent: true });
       done();
 
       step("Registering HTTP MCP server");
-      await run(["claude", "mcp", "add", "--transport", "http", "-s", "user", "helyx", `http://localhost:${botPort}/mcp`]);
-      done();
+      (await registerHttpMcp(botPort, mcpToken || null)) ? done() : fail();
 
       step("Registering stdio channel adapter");
       const channelConfig = JSON.stringify({
@@ -2361,13 +2410,8 @@ async function remote() {
 
     const registerNow = ask("Register HTTP MCP server now? (y/n)", "y");
     if (registerNow.toLowerCase() === "y") {
-      step("Removing old MCP registration");
-      await run(["claude", "mcp", "remove", "helyx", "-s", "user"], { silent: true });
-      done();
-
       step("Registering HTTP MCP server");
-      await run(["claude", "mcp", "add", "--transport", "http", "-s", "user", "helyx", `http://localhost:${botPort}/mcp`]);
-      done();
+      (await registerHttpMcp(botPort, mcpToken || null)) ? done() : fail();
     }
 
     console.log(`\n  ${c.bold("Step 2:")} Use Claude Code with MCP tools (no channel needed):\n`);
@@ -2491,6 +2535,7 @@ function help() {
     sessions        List active sessions
     prune           Remove stale/duplicate sessions (interactive)
     backup          Run database backup
+    restore <file>  Replace the database with a backup
     cleanup [--dry-run]   Clean old queue, logs, stats
 `);
 }
@@ -2514,6 +2559,7 @@ switch (command) {
   // Data
   case "sessions":    await sessions(); break;
   case "backup":      await backup(); break;
+  case "restore":     await restore(process.argv.slice(3)); break;
   case "prune":       await prune(); break;
   case "cleanup":     await cleanup(); break;
   // Setup
@@ -2544,6 +2590,9 @@ switch (command) {
       break;
     }
     try {
+      // Before the sessions go down: they read these registrations on start,
+      // and Telegram's full restart reaches the host through this branch only.
+      await syncChannelToken().catch((err) => console.error(`  MCP sync skipped: ${err}`));
       await tmuxStop();
       // Wait for the tmux session to fully terminate before starting
       for (let i = 0; i < 10; i++) {

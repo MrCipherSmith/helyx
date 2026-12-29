@@ -51,6 +51,7 @@ The wizard asks:
 | Bot port on server | `3847` | The port the bot HTTP API listens on |
 | PostgreSQL port on server | `5433` | The port PostgreSQL is mapped to on the server |
 | Telegram Bot Token | — | Same token as configured on the server |
+| Helyx MCP token | — | On the server: `cat ~/.claude/helyx-hook-token` |
 | Path to helyx on server | `/home/<user>/bots/helyx` | Where the repo lives on the server |
 | Connection method | — | Choose **SSH tunnel** |
 
@@ -73,7 +74,14 @@ If you chose "Register now" during the wizard, two MCP servers are registered in
 **1. `helyx` — HTTP transport**
 
 ```bash
-claude mcp add --transport http -s user helyx http://localhost:3847/mcp
+claude mcp add-json -s user helyx '{
+  "type": "http",
+  "url": "http://localhost:3847/mcp",
+  "headers": {
+    "x-helyx-hook-token": "<contents of ~/.claude/helyx-hook-token on the server>",
+    "x-helyx-project": "${HELYX_PROJECT_PATH:-}"
+  }
+}'
 ```
 
 Provides tools: `reply`, `remember`, `recall`, `list_sessions`, `session_info`, `set_session_name`, `search_project_context`, `update_status`, etc.
@@ -114,12 +122,12 @@ No `channel.ts`, no real-time Telegram push. Claude CLI can use MCP tools (`repl
 
 ### Step 1: Make the bot port accessible
 
-Either via SSH tunnel:
+Through an SSH tunnel:
 ```bash
 ssh -L 3847:localhost:3847 user@your-server
 ```
 
-Or by opening the port on the server (less secure).
+The bot answers `/mcp` only for local connections that carry its token, so opening the port to the network does not work.
 
 ### Step 2: Run the wizard and choose "HTTP only"
 
@@ -129,7 +137,14 @@ helyx remote
 
 Registers only:
 ```bash
-claude mcp add --transport http -s user helyx http://localhost:3847/mcp
+claude mcp add-json -s user helyx '{
+  "type": "http",
+  "url": "http://localhost:3847/mcp",
+  "headers": {
+    "x-helyx-hook-token": "<contents of ~/.claude/helyx-hook-token on the server>",
+    "x-helyx-project": "${HELYX_PROJECT_PATH:-}"
+  }
+}'
 ```
 
 ### Step 3: Use Claude normally
@@ -156,7 +171,14 @@ claude mcp remove helyx -s user
 claude mcp remove helyx-channel -s user
 
 # 3. Register HTTP MCP server
-claude mcp add --transport http -s user helyx http://localhost:3847/mcp
+claude mcp add-json -s user helyx '{
+  "type": "http",
+  "url": "http://localhost:3847/mcp",
+  "headers": {
+    "x-helyx-hook-token": "<contents of ~/.claude/helyx-hook-token on the server>",
+    "x-helyx-project": "${HELYX_PROJECT_PATH:-}"
+  }
+}'
 
 # 4. Register channel adapter
 claude mcp add-json -s user helyx-channel '{
@@ -186,6 +208,9 @@ claude --dangerously-load-development-channels server:helyx-channel
 **MCP server not found**
 - Run `claude mcp list` to confirm registrations
 - Re-run `helyx remote` to re-register
+
+**`/mcp` answers 403**
+- The registration has no token, or an old one. Copy it from the server (`cat ~/.claude/helyx-hook-token`) and run `helyx remote` again
 
 **Messages not appearing in CLI**
 - Confirm the SSH tunnel is active (`ssh -L ...` process is running)

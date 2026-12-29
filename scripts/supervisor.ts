@@ -421,7 +421,7 @@ export async function checkHungSessions(
         ORDER BY updated_at DESC
         LIMIT 1
       ) asm ON true
-      JOIN projects p ON p.id = s.project_id AND p.tmux_session_name = 'bots'
+      JOIN projects p ON p.id = s.project_id AND s.source = 'remote'
       WHERE s.status = 'active'
         AND (
           asm.updated_at < NOW() - (${Math.floor(SESSION_STALE_MS / 1000)} * INTERVAL '1 second')
@@ -682,7 +682,7 @@ export async function checkStuckQueue(sql: postgres.Sql, runShell?: RunShell): P
         COUNT(*) AS stuck_count
       FROM message_queue mq
       JOIN sessions s ON s.id = mq.session_id
-      JOIN projects p ON p.id = s.project_id AND p.tmux_session_name = 'bots'
+      JOIN projects p ON p.id = s.project_id AND s.source = 'remote'
       WHERE mq.delivered = false
         AND mq.created_at < NOW() - INTERVAL '5 minutes'
       GROUP BY mq.session_id, p.id, s.project, s.project_path
@@ -800,7 +800,7 @@ export async function forwardStuckMessages(sql: postgres.Sql, sessionId?: number
                EXTRACT(EPOCH FROM (NOW() - mq.created_at))::int AS age_seconds
         FROM message_queue mq
         JOIN sessions s ON s.id = mq.session_id
-        JOIN projects p ON p.id = s.project_id AND p.tmux_session_name = 'bots'
+        JOIN projects p ON p.id = s.project_id AND s.source = 'remote'
         WHERE mq.delivered = false
           AND mq.forwarded_at IS NULL
           AND mq.created_at < NOW() - make_interval(mins => ${STUCK_QUEUE_FORWARD_MINUTES})
@@ -812,7 +812,7 @@ export async function forwardStuckMessages(sql: postgres.Sql, sessionId?: number
                EXTRACT(EPOCH FROM (NOW() - mq.created_at))::int AS age_seconds
         FROM message_queue mq
         JOIN sessions s ON s.id = mq.session_id
-        JOIN projects p ON p.id = s.project_id AND p.tmux_session_name = 'bots'
+        JOIN projects p ON p.id = s.project_id AND s.source = 'remote'
         WHERE mq.delivered = false
           AND mq.forwarded_at IS NULL
           AND mq.created_at < NOW() - make_interval(mins => ${STUCK_QUEUE_FORWARD_MINUTES})
@@ -2769,7 +2769,7 @@ export async function checkChannelHeartbeat(sql: postgres.Sql, runShell?: RunShe
         p.id AS project_id,
         s.lease_expires_at
       FROM sessions s
-      JOIN projects p ON p.id = s.project_id AND p.tmux_session_name = 'bots'
+      JOIN projects p ON p.id = s.project_id AND s.source = 'remote'
       WHERE s.status = 'active'
         AND s.source = 'remote'
         AND s.lease_expires_at IS NOT NULL

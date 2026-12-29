@@ -48,7 +48,6 @@ camelCase as an earlier version of this doc claimed.
 | `scan_project_knowledge` | `project_path?`, `force_rescan?` | Scan a project directory and save structural knowledge (tech stack, architecture, entry points, setup) to long-term memory. `force_rescan` archives existing knowledge and rescans from scratch (default `false`). |
 | `skill_view` | `name` | Load a skill and return its content with inline `` !`cmd` `` shell tokens expanded. |
 | `propose_skill` | `transcript`, `name?`, `description?`, `body?` | Propose a new agent-created skill distilled from a session transcript; sends a Telegram approval message. |
-| `save_skill` | `skill_id`, `approved` | Approve or reject a skill proposed by `propose_skill`. |
 | `list_agent_skills` | — | List all active agent-created skills. |
 | `curator_run` | — | Manually trigger a curator run to review agent-created skills. |
 | `curator_status` | `limit?` | Get curator run history (default `limit` 10). |
@@ -151,7 +150,14 @@ MCP servers are registered in Claude Code via `helyx setup` or `helyx mcp-regist
 
 ```bash
 # HTTP server
-claude mcp add --transport http -s user helyx http://localhost:3847/mcp
+claude mcp add-json -s user helyx '{
+  "type": "http",
+  "url": "http://localhost:3847/mcp",
+  "headers": {
+    "x-helyx-hook-token": "<contents of ~/.claude/helyx-hook-token on the server>",
+    "x-helyx-project": "${HELYX_PROJECT_PATH:-}"
+  }
+}'
 
 # Channel adapter (per-session stdio)
 claude mcp add-json -s user helyx-channel '{

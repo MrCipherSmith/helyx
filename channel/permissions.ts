@@ -23,6 +23,7 @@ import {
   NO_KEYBOARD,
   TELEGRAM_MESSAGE_MAX,
 } from "../utils/permission-render.ts";
+import { alwaysPattern, isExactBashRule, matchesExactBashRule } from "../utils/auto-approve.ts";
 import { buildCorrectionPrompt, loadStateMatrix, validateMatrixArtifact, type StateMatrix } from "../orchestrator/matrix.ts";
 import { enqueueCorrection, getOrCreateRun, markRunStatus, recordValidationFailure } from "../orchestrator/store.ts";
 
@@ -96,8 +97,10 @@ export class PermissionHandler {
     }
   }
 
-  isAutoApproved(toolName: string): boolean {
+  isAutoApproved(toolName: string, input: Record<string, unknown> = {}): boolean {
+    if (matchesExactBashRule(this.autoApprovePatterns, toolName, input)) return true;
     for (const pattern of this.autoApprovePatterns) {
+      if (isExactBashRule(pattern)) continue;
       if (pattern === toolName) return true;
       if (pattern === `${toolName.split("(")[0]}(*)`) return true;
       if (pattern.includes("*")) {
@@ -242,7 +245,7 @@ export class PermissionHandler {
       }
     }
 
-    if (this.isAutoApproved(toolName) && !requiresMatrixConfirmation) {
+    if (this.isAutoApproved(toolName, input) && !requiresMatrixConfirmation) {
       channelLogger.info({ tool: toolName }, "auto-approved");
       await this.ctx.mcp.notification({
         method: "notifications/claude/channel/permission",
@@ -333,6 +336,14 @@ export class PermissionHandler {
         VALUES (${request_id}, ${sessionId}, ${chatId}, ${toolName}, ${desc}, ${sendResult.messageId}, ${storedBody})
         ON CONFLICT (id) DO NOTHING
       `;
+      // Separate and forgiving: a channel that starts before the bot has added
+      // this column must still deliver the prompt. "Always" then means "once".
+      const pattern = alwaysPattern(toolName, input);
+      if (pattern) {
+        await this.ctx.sql`
+          UPDATE permission_requests SET always_pattern = ${pattern} WHERE id = ${request_id}
+        `.catch((err: unknown) => channelLogger.warn({ err }, "could not record the Always rule"));
+      }
     }
 
     // No timeout literal here: passing `undefined` lets pollForResponse's own

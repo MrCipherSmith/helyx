@@ -93,7 +93,7 @@ export interface GitHubCheckRun {
 }
 
 export interface PermissionRequest {
-  id: number;
+  id: string;
   tool_name: string;
   description: string;
   request_id: string;
@@ -208,12 +208,12 @@ export const api = {
         session_id: number | null;
       }>(`/api/permissions/stats?days=${days}${sessionId ? `&session_id=${sessionId}` : ""}`),
     list: (sessionId: number) => req<PermissionRequest[]>(`/api/permissions/${sessionId}`),
-    respond: (id: number, response: "allow" | "deny") =>
+    respond: (id: string, response: "allow" | "deny") =>
       req<{ ok: boolean }>(`/api/permissions/${id}/respond`, {
         method: "POST",
         body: JSON.stringify({ response }),
       }),
-    always: (id: number) =>
-      req<{ ok: boolean }>(`/api/permissions/${id}/always`, { method: "POST", body: "{}" }),
+    always: (id: string) =>
+      req<{ ok: boolean; remembered: boolean }>(`/api/permissions/${id}/always`, { method: "POST", body: "{}" }),
   },
 };

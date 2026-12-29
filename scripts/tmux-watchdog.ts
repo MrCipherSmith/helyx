@@ -34,6 +34,7 @@
  * idle or terminated sessions are skipped entirely.
  */
 
+import { alwaysPattern } from "../utils/auto-approve.ts";
 import type postgres from "postgres";
 import { stripAnsi } from "../utils/terminal.ts";
 import { isPermissionPrompt, findPromptSignal, PERM_SIGNAL_RE, PERM_CHOICE_RE } from "../utils/permission-prompt.ts";
@@ -444,6 +445,13 @@ async function handlePermissionPrompt(
        ${"bots:" + windowName})
     ON CONFLICT (id) DO NOTHING
   `.catch((e) => console.error("[watchdog] perm insert:", e.message));
+  // Read off a screen, a command may be cut or wrapped, so only whole-tool
+  // rules are offered here; a shell command can be allowed once.
+  const alwaysRule = alwaysPattern(detected.toolName, null);
+  if (alwaysRule) {
+    await sql`UPDATE permission_requests SET always_pattern = ${alwaysRule} WHERE id = ${requestId}`
+      .catch((e) => console.error("[watchdog] perm rule:", e.message));
+  }
 
   const entry: PendingPermEntry = {
     requestId,

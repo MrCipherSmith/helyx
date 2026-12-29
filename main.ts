@@ -4,7 +4,7 @@ import { createBot } from "./bot/bot.ts";
 import { startMcpHttpServer } from "./mcp/server.ts";
 import { stopAllTimers } from "./memory/summarizer.ts";
 import { runCleanup } from "./cleanup/runner.ts";
-import { permissionService } from "./services/permission-service.ts";
+import { permissionService, PERMISSION_STALE_AFTER_MS } from "./services/permission-service.ts";
 import { recoverStaleStatusMessages, recoverStaleVoiceStatusMessages, deliverPendingReplies, startPendingReplyRecoveryWorker } from "./channel/recovery.ts";
 import "./adapters/index.ts"; // Register all CLI adapters at startup
 
@@ -22,9 +22,11 @@ async function main() {
   // 1. Database migrations
   await migrate();
 
-  // Expire all pending permissions on startup — polling coroutines died with the previous process.
-  // Any permission left pending has no active poller and will never be delivered, so expire them all.
-  const expired = await permissionService.expireStale(0);
+  // Expire only the permissions nobody can still be waiting on. The poller for a
+  // request lives in the channel process on the host, not here, and survives a
+  // bot restart — expiring a live one makes its Allow button answer "Already
+  // handled" while Claude waits out the timeout and is denied.
+  const expired = await permissionService.expireStale(PERMISSION_STALE_AFTER_MS);
   if (expired > 0) console.log(`[main] expired ${expired} stale pending permission(s)`);
 
   // Recover stale status messages and undelivered replies from crashed channel processes
