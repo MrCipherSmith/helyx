@@ -54,21 +54,28 @@ afterEach(() => {
   resetBoundaryPolicyCache();
 });
 
+/**
+ * Requests that carried the reply. Not "all requests": in a full run another
+ * file's late Telegram call can land in this file's fake.
+ */
+const carrying = (words: string) => http.requests.filter((r) => JSON.stringify(r.body ?? "").includes(words));
+
 describe("rewriting a reply for speech, with a local voice", () => {
   test("clean text is sent to the LLM", async () => {
     await synthesize("The build finished without errors.");
     expect(http.count(LLM)).toBeGreaterThan(0);
+    expect(carrying("build finished")).not.toEqual([]);
   });
 
   test("text with a finding is not sent anywhere", async () => {
     await synthesize("The password is SECRET, keep it here.");
-    expect(http.requests).toEqual([]);
+    expect(carrying("SECRET")).toEqual([]);
   });
 
   test("text that could not be checked is not sent anywhere", async () => {
     scanner("echo broken; exit 1");
     await synthesize("The build finished without errors.");
-    expect(http.requests).toEqual([]);
+    expect(carrying("build finished")).toEqual([]);
   });
 
   test("turning the check off turns it off here too", async () => {
