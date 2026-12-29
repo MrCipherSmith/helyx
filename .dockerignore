@@ -16,7 +16,10 @@ dashboard/webapp/dist
 .mcp.json
 .helyx-channel.mcp.json
 .claude
-.metaproject
+# Agent working notes. Only the scanner's policy is read at runtime: keryx looks
+# for it under the current directory.
+.metaproject/*
+!.metaproject/security.config.json
 *.log
 downloads
 docs

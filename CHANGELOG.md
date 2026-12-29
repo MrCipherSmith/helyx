@@ -30,7 +30,7 @@ Dashboard and setup:
   back. The Mini App and the API are unchanged, so this is not a security
   control.
 - Setup no longer requires an LLM key, and offers only Piper and Yandex voices.
-- `.metaproject` stays out of the Docker image.
+- `.metaproject` stays out of the Docker image, except the scanner's policy file.
 
 ### fix: keep text on this machine until it is meant to leave
 
