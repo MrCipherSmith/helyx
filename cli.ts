@@ -36,6 +36,7 @@ import { channelMcpConfig } from "./utils/channel-mcp-config.ts";
 import { resolveMemoryMb, presetsThatFit } from "./utils/host-memory.ts";
 import { dashboardEnvLines } from "./utils/dashboard-readiness.ts";
 import { classifyCheckout, pruneStaleStopHooks } from "./utils/stop-hook.ts";
+import { parseClaudeVersion, useStableChannel } from "./utils/claude-version.ts";
 import { ollamaProxyEnabled, ollamaProxyPort } from "./utils/ollama-proxy-settings.ts";
 import { HOOK_TOKEN_HEADER, readOrCreateToken } from "./utils/hook-token.ts";
 import { isValidProjectName } from "./utils/project-name.ts";
@@ -919,6 +920,8 @@ Write as self-contained sentences. Good: \`"Port 3847 serves both MCP and dashbo
     done();
   }
 
+  await setupStableChannel();
+
   // Install systemd service (helyx@USER) for auto-start on boot.
   //
   // Linux-only: systemd does not exist on macOS, and `sudo cp` into
@@ -1218,6 +1221,28 @@ async function setupPreCompactHook(): Promise<StopHookResult> {
   });
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2), "utf-8");
   return { status: "registered" };
+}
+
+/** Move Claude Code to its stable update channel, unless a channel is already chosen. */
+async function setupStableChannel(): Promise<void> {
+  step("Using the stable Claude Code update channel");
+  const version = parseClaudeVersion((await run(["claude", "--version"], { silent: true })).output);
+  if (!version) {
+    console.log(` ${c.yellow("skipped (claude not found)")}`);
+    return;
+  }
+  const settingsPath = `${process.env.HOME}/.claude/settings.json`;
+  try {
+    const settings = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf-8")) : {};
+    if (!useStableChannel(settings, version)) {
+      console.log(` ${c.yellow(`kept "${settings.autoUpdatesChannel}"`)}`);
+      return;
+    }
+    writeFileSync(settingsPath, JSON.stringify(settings, null, 2), "utf-8");
+    done();
+  } catch (err) {
+    console.log(` ${c.yellow(`skipped (${err instanceof Error ? err.message : err})`)}`);
+  }
 }
 
 // --- Management commands ---
@@ -2333,6 +2358,8 @@ async function mcpRegister() {
     console.warn(`  ${c.yellow("warn:")} could not update Claude settings: ${err?.message}`);
   }
   done();
+
+  await setupStableChannel();
 
   console.log(`\n  ${c.green("MCP servers registered.")}`);
 }

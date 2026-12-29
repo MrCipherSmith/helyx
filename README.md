@@ -293,7 +293,7 @@ See [Voice Conversations](guides/voice.md) for the full recap pipeline, speech n
 4. Permission requests forwarded as inline buttons with input preview (file path + syntax-highlighted diff)
 5. CLI responds via `reply` → HTML-formatted message in Telegram
 
-**Standalone mode:**
+**Standalone mode** (chosen with `/standalone`; a private chat with nothing selected asks you to pick a session):
 1. Telegram message → compose prompt (short-term context + long-term memory recall)
 2. Stream LLM response with periodic message edits
 3. Final edit applies Markdown → HTML formatting
@@ -334,7 +334,7 @@ helyx setup
 | **Bun** | Yes | `curl -fsSL https://bun.sh/install \| bash` |
 | **Docker** | Yes | [docs.docker.com/engine/install](https://docs.docker.com/engine/install/) |
 | **Git** | Yes | `apt install git` / `brew install git` |
-| **Claude Code** | For CLI sessions | `npm install -g @anthropic-ai/claude-code` |
+| **Claude Code** | For CLI sessions | `npm install -g @anthropic-ai/claude-code@stable` |
 | **Ollama** | Optional (recommended — embeddings, supervisor LLM, summarization) | [ollama.com/download](https://ollama.com/download) |
 
 <details>
@@ -353,7 +353,7 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull nomic-embed-text
 
 # Claude Code (optional)
-npm install -g @anthropic-ai/claude-code
+npm install -g @anthropic-ai/claude-code@stable
 ```
 
 </details>
@@ -373,7 +373,7 @@ brew install ollama
 ollama pull nomic-embed-text
 
 # Claude Code (optional)
-npm install -g @anthropic-ai/claude-code
+npm install -g @anthropic-ai/claude-code@stable
 ```
 
 </details>
@@ -462,8 +462,9 @@ Press Enter to accept defaults. The wizard then runs automatically:
 6. Registers both MCP servers in Claude Code (`~/.claude/settings.json`) — `helyx` (HTTP) and `helyx-channel` (stdio)
 7. Creates `~/.claude/CLAUDE.md` with memory and status-update instructions for Claude Code (skipped if already exists)
 8. Registers a Stop hook (`save-session-facts.sh`) for automatic fact extraction at session end
-9. Installs `helyx@USER` systemd service for auto-start on boot (requires `sudo`; prints manual command if unavailable)
-10. Optionally registers project directories — or skip and add later with `helyx add /path/to/project`
+9. Puts Claude Code on its `stable` update channel, with the installed version as the minimum (skipped if you already chose a channel; see [docs/claude-code-versions.md](docs/claude-code-versions.md))
+10. Installs `helyx@USER` systemd service for auto-start on boot (requires `sudo`; prints manual command if unavailable)
+11. Optionally registers project directories — or skip and add later with `helyx add /path/to/project`
 
 For the full wizard reference (all TTS options, Piper voice catalog, Yandex/Kokoro configuration, webhook setup) see [docs/dev/onboarding.md](docs/dev/onboarding.md#2-run-the-interactive-setup-wizard).
 
@@ -553,6 +554,7 @@ Connect:
 | `/reviewers_add codex [model]` / `/reviewers_add provider <name\|id> <model>` | Add a reviewer |
 | `/reviewers_remove <id>` | Remove a reviewer by id |
 | `/reviewers_default` | Reset reviewers to the default set |
+| `/reviewers_auto` | Turn automatic review on or off per project. When a branch stops changing, its findings arrive as a card in the project's topic with Fix, Skip and Full report buttons. The project's diff is sent to every enabled reviewer |
 | **Memory** | |
 | `/remember [text]` | Save to long-term memory (bound to session) |
 | `/recall [query]` | Semantic search through memory |
@@ -656,7 +658,7 @@ CliAdapter interface
 └── ClaudeAdapter — message_queue INSERT → channel.ts picks up → MCP notify
 ```
 
-Adapters are registered at startup (`adapters/index.ts`). The `sessions/router.ts` resolves the active session to one of three modes: `standalone`, `cli`, or `disconnected`.
+Adapters are registered at startup (`adapters/index.ts`). The `sessions/router.ts` resolves the active session to one of four modes: `standalone`, `cli`, `disconnected`, or `unselected`.
 
 ## MCP Tools
 

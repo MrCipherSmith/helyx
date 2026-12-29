@@ -35,6 +35,7 @@ helyx/
 │       ├── system.ts        # /system — admin-only start/stop/restart panel
 │       ├── model.ts         # /model + set_model: callbacks
 │       ├── providers.ts     # /providers — provider backends + model picker
+│       ├── review-card.ts   # Review card buttons, /reviewers_auto
 │       ├── reviewers.ts     # /reviewers — code-review provider config
 │       ├── remote-control.ts # /remote_control + rc: callbacks
 │       ├── resume.ts        # /resume — restore last session summary
@@ -74,7 +75,7 @@ helyx/
 │
 ├── sessions/                # Session lifecycle and routing
 │   ├── manager.ts           # SessionManager — in-memory registry, DB sync
-│   ├── router.ts            # routeMessage() → { mode: "cli"|"standalone"|"disconnected" }
+│   ├── router.ts            # routeMessage() → { mode: "cli"|"standalone"|"disconnected"|"unselected" }
 │   └── delete.ts            # deleteSessionCascade() — removes all related rows
 │
 ├── memory/                  # Memory and knowledge subsystems

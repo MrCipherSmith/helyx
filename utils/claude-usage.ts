@@ -4,6 +4,14 @@
  * Files live at: HOST_CLAUDE_CONFIG/projects/<slug>/<session-id>.jsonl
  * Each assistant message entry contains: model, usage.input_tokens,
  * usage.cache_creation_input_tokens, usage.cache_read_input_tokens, usage.output_tokens
+ *
+ * One API response is written as several entries, one per content block, and
+ * each repeats the whole response's usage under the same message id. Resuming a
+ * session can copy entries into a second file. So usage is counted per response,
+ * not per line. https://code.claude.com/docs/en/agent-sdk/cost-tracking
+ *
+ * `output_tokens` can be a placeholder taken when the response began, so the
+ * output figures, and the cost built on them, are a lower bound.
  */
 
 import { readdir } from "fs/promises";
@@ -78,6 +86,15 @@ function calcCost(model: string, inp: number, cacheCreate: number, cacheRead: nu
   );
 }
 
+/** What one API response used, however many entries repeat it. */
+interface ResponseUsage {
+  model: string;
+  inp: number;
+  cacheCreate: number;
+  cacheRead: number;
+  out: number;
+}
+
 /**
  * Aggregate Claude Code usage from all JSONL session files under projectsDir.
  * @param projectsDir  HOST_CLAUDE_CONFIG/projects/
@@ -88,6 +105,7 @@ export async function getClaudeCodeUsage(
   cutoffMs = 0,
 ): Promise<ClaudeCodeUsageSummary> {
   const modelMap = new Map<string, Omit<ClaudeModelUsage, "model" | "cost_usd">>();
+  const responses = new Map<string, ResponseUsage>();
   let scannedFiles = 0;
 
   let projectDirs: string[];
@@ -138,18 +156,35 @@ export async function getClaudeCodeUsage(
           const out = Number(usage.output_tokens ?? 0);
           if (inp + out === 0) continue;
 
-          if (!modelMap.has(model)) {
-            modelMap.set(model, { requests: 0, input_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, output_tokens: 0 });
+          // An entry without a message id cannot be matched to another one, so
+          // it stands for itself.
+          const key = msg.id ? `${msg.id}:${entry.requestId ?? ""}` : `line:${responses.size}`;
+          const seen = responses.get(key);
+          if (!seen) {
+            responses.set(key, { model, inp, cacheCreate, cacheRead, out });
+          } else {
+            // The copies are meant to be identical; where they differ, the
+            // smaller figure is the placeholder.
+            seen.inp = Math.max(seen.inp, inp);
+            seen.cacheCreate = Math.max(seen.cacheCreate, cacheCreate);
+            seen.cacheRead = Math.max(seen.cacheRead, cacheRead);
+            seen.out = Math.max(seen.out, out);
           }
-          const m = modelMap.get(model)!;
-          m.requests++;
-          m.input_tokens += inp;
-          m.cache_creation_tokens += cacheCreate;
-          m.cache_read_tokens += cacheRead;
-          m.output_tokens += out;
         }
       } catch { continue; }
     }
+  }
+
+  for (const { model, inp, cacheCreate, cacheRead, out } of responses.values()) {
+    if (!modelMap.has(model)) {
+      modelMap.set(model, { requests: 0, input_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, output_tokens: 0 });
+    }
+    const m = modelMap.get(model)!;
+    m.requests++;
+    m.input_tokens += inp;
+    m.cache_creation_tokens += cacheCreate;
+    m.cache_read_tokens += cacheRead;
+    m.output_tokens += out;
   }
 
   const byModel: ClaudeModelUsage[] = [];

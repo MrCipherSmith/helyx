@@ -139,6 +139,10 @@ while true; do
 
   echo "[run-cli] Starting claude at $(date '+%Y-%m-%d %H:%M:%S')${CONTINUE_FLAG:+ (resuming: $CONTINUE_FLAG)}" | tee -a "$LOG_FILE"
 
+  # Claude Code updates itself between launches. The first start on a new version
+  # sends one Telegram message. In the background, so it never delays a session.
+  (cd "$HELYX_DIR" && exec bun scripts/check-claude-version.ts) >> "$LOG_FILE" 2>&1 < /dev/null &
+
   CHANNEL_LOG_FILE="/tmp/channel-${PROJECT_NAME}.log"
   export CHANNEL_LOG_FILE
 

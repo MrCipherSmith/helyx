@@ -80,7 +80,7 @@ describeWithDb("applied to an empty database", () => {
       "curator_runs", "host_state", "matrix_violations", "memories", "message_queue",
       "messages", "orchestration_runs", "pending_replies", "permission_requests",
       "poll_sessions", "process_health", "projects", "providers",
-      "question_requests", "request_logs", "schema_versions", "session_state_events", "sessions",
+      "question_requests", "request_logs", "review_cards", "schema_versions", "session_state_events", "sessions",
       "skill_preprocess_log", "supervisor_incidents", "telegram_rate_budget",
       "transcription_stats", "voice_status_messages",
         ];

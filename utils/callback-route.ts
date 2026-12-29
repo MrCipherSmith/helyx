@@ -33,7 +33,8 @@ export type CallbackRoute =
   | "supervisor"
   | "tmux-log"
   | "now"
-  | "restart-grant";
+  | "restart-grant"
+  | "review-card";
 
 /**
  * The table, in order. First match wins.
@@ -75,6 +76,7 @@ export const CALLBACK_ROUTES: readonly (readonly [prefix: string, route: Callbac
   // A2 — the opaque token that answers a restart confirmation. The command it
   // enqueues never travels in this data; only the grant id does (P-5.4).
   ["grant:", "restart-grant"],
+  ["rev:", "review-card"],
 ];
 
 /**

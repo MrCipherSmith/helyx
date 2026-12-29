@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+### feat: review findings in Telegram, per project
+
+- The automatic review of a settled branch now posts a card with the findings
+  themselves: severity, file and line, and who reported them. **Fix** hands
+  them to the project's session, **Skip** dismisses them and keeps them out of
+  the next review of that branch, **Full report** sends the reviewers' answers
+  as a file.
+- Reviews run per project, each against its own trunk (`main`, `master` or
+  whatever the remote calls it). Turn projects on in `/reviewers_auto`. They are
+  off by default because the project's diff goes to every enabled reviewer; the
+  helyx checkout stays on, as before.
+- The card goes to the project's topic, or to the supervisor topic without one.
+
+**Upgrade with `helyx full-restart`**: the bot applies the migration and answers
+the buttons, the host's supervisor posts the cards.
+
+### feat: say when Claude Code changes version
+
+helyx relies on parts of Claude Code that can change in any release, and Claude
+Code updates itself. The first session started on a version this host has not
+run before now sends one message to the supervisor topic, with the command that
+puts the previous version back.
+
+`helyx setup` and `helyx mcp-register` put Claude Code on its `stable` update
+channel, about a week behind, with the installed version as the minimum. A
+channel you already chose is kept. **On an existing installation, run
+`helyx mcp-register` once.** See `docs/claude-code-versions.md`.
+
+### feat: a morning digest in the supervisor topic
+
+- Once a day, at 09:00 host time, one message says who is waiting for you and
+  what each project answered in the last 24 hours. Questions and permission
+  requests that timed out overnight count as waiting until you write to that
+  session. Set `MORNING_DIGEST_AT` to another time, or to `off`.
+- `/api/stats/claude-code` counts each API response once. Claude Code writes a
+  response as several transcript lines that repeat its usage, so token and cost
+  totals were too high. The digest shows no cost yet: output tokens in a
+  transcript can be a placeholder, and that is not solved here.
+
+### fix: keep text on this machine until it is meant to leave
+
+- A voice reply is checked for secrets before Groq or OpenRouter rewrites it for
+  speech, not only before a remote voice reads it. If the check finds something
+  or cannot run (`keryx` is not installed), the text is read as it is by the
+  local voice. `EXTERNAL_BOUNDARY_SCAN_ENABLED=false` turns the check off.
+- The Docker image now includes the `keryx` scanner that this check runs. The
+  container had none, so its checks always failed closed: remote voices and
+  auxiliary LLM calls made by the bot were withheld. They work again for text
+  that passes. The image grows by about 41 MB.
+- A private chat with no session selected asks you to choose one instead of
+  sending the message to the LLM. **To keep chatting with the LLM, send
+  `/standalone` once after upgrading.**
+- A file sent while its session restarts waits in the queue instead of going to
+  the LLM.
+
 ### fix: findings of the December 2026 project review
 
 **Upgrade with `helyx full-restart`.** `/mcp` now requires a token, and the

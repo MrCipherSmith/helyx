@@ -33,7 +33,7 @@ export async function handleReviewers(ctx: Context): Promise<void> {
   const reviewers = await getReviewers();
   const lines = reviewers.map(renderReviewer);
   const header = "Reviewers (run in parallel on a review):\n";
-  await ctx.reply(header + (lines.join("\n") || "(none)") + "\n\nUse /reviewers_status, /reviewers_add, /reviewers_remove <id>, /reviewers_default.");
+  await ctx.reply(header + (lines.join("\n") || "(none)") + "\n\nUse /reviewers_status, /reviewers_add, /reviewers_remove <id>, /reviewers_default, /reviewers_auto.");
 }
 
 export async function handleReviewersStatus(ctx: Context): Promise<void> {
