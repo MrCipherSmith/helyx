@@ -54,9 +54,9 @@ Review and respond to Claude's permission requests from mobile — no need to be
 - Real-time list of pending permission requests (auto-polls every 3 seconds)
 - **✅ Allow** — approve this specific request
 - **❌ Deny** — deny this specific request
-- **♾️ Always Allow** — approve and write a pattern to `settings.local.json` so future similar requests are auto-approved
+- **♾️ Always Allow** — approve and remember it for this project
 
-The "Always Allow" button adds a pattern like `Edit(*)` or `Bash(git *)` to your local settings, which takes effect immediately for all future sessions.
+For most tools this adds a rule like `Edit(*)` to the project's settings. For Bash it remembers only that exact command. It takes effect immediately, in that project only.
 
 ---
 

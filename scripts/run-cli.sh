@@ -24,24 +24,16 @@ export HELYX_PROJECT_PATH="$(pwd -P)"
 echo "[run-cli] Project: $PROJECT_DIR"
 echo "[run-cli] Log: $LOG_FILE"
 
-# Load shared API keys from helyx .env (GROQ_API_KEY, OPENAI_API_KEY, etc.)
-# then overlay project-specific .env on top. Skip already-set vars to avoid
-# overriding Docker-injected values like DATABASE_URL.
-load_env() {
-  local envfile="$1"
-  [ -f "$envfile" ] || return
-  while IFS= read -r line || [ -n "$line" ]; do
-    [[ "$line" =~ ^[[:space:]]*# ]] && continue  # skip comments
-    [[ -z "${line// }" ]] && continue             # skip blank lines
-    key="${line%%=*}"
-    [[ -z "${!key}" ]] && export "$line" 2>/dev/null  # only if not already set
-  done < "$envfile"
-}
-
 HELYX_DIR="$(dirname "$(dirname "$(realpath "$0")")")"
+# shellcheck source=lib/session-env.sh
+source "$HELYX_DIR/scripts/lib/session-env.sh"
+
+# Load shared API keys from helyx .env (GROQ_API_KEY, OPENAI_API_KEY, etc.),
+# then the project's own keys on top. Already-set vars are kept, to avoid
+# overriding Docker-injected values like DATABASE_URL.
 load_env "$HELYX_DIR/.env" && echo "[run-cli] Loaded helyx .env"
 if [ "$PROJECT_DIR" != "$HELYX_DIR" ] && [ -f ".env" ]; then
-  load_env ".env" && echo "[run-cli] Loaded project .env"
+  load_env ".env" project_env_allowed && echo "[run-cli] Loaded project .env"
 fi
 
 # --- Provider / model resolution -------------------------------------------
@@ -55,7 +47,9 @@ fi
 # Prints nothing for a project with no selection, so unconfigured projects
 # launch exactly as before. Never echo the evaluated output: it carries the
 # provider token.
-_provider_env="$(bun "$HELYX_DIR/scripts/resolve-provider-env.ts" "$(pwd -P)" 2>/dev/null)"
+# Run from helyx's directory: bun reads bunfig.toml and .env from wherever it is
+# started, and those of the project are not helyx's to run.
+_provider_env="$(cd "$HELYX_DIR" && bun "$HELYX_DIR/scripts/resolve-provider-env.ts" "$HELYX_PROJECT_PATH" 2>/dev/null)"
 if [ -n "$_provider_env" ]; then
   eval "$_provider_env"
   unset _provider_env
@@ -161,7 +155,7 @@ while true; do
   if [ -z "$IN_TMUX" ]; then
     # Outside tmux: capture terminal output via script for monitoring
     > "$OUTPUT_FILE"  # truncate
-    script -qfc "CHANNEL_SOURCE=remote claude $CONTINUE_FLAG --mcp-config '$_channel_mcp_config' --dangerously-load-development-channels server:helyx-channel" "$OUTPUT_FILE"
+    script -qfc "env $SESSION_ENV_UNSET CHANNEL_SOURCE=remote claude $CONTINUE_FLAG --mcp-config '$_channel_mcp_config' --dangerously-load-development-channels server:helyx-channel" "$OUTPUT_FILE"
     EXIT_CODE=$?
   else
     # Inside tmux: watch for the "development channels" warning prompt and auto-confirm.
@@ -183,7 +177,7 @@ while true; do
       done
     ) &
     CONFIRM_PID=$!
-    CHANNEL_SOURCE=remote claude $CONTINUE_FLAG --mcp-config "$_channel_mcp_config" --dangerously-load-development-channels server:helyx-channel
+    env $SESSION_ENV_UNSET CHANNEL_SOURCE=remote claude $CONTINUE_FLAG --mcp-config "$_channel_mcp_config" --dangerously-load-development-channels server:helyx-channel
     EXIT_CODE=$?
     # Clean up the confirm watcher if Claude exited before it finished
     kill "$CONFIRM_PID" 2>/dev/null

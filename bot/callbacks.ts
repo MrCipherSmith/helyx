@@ -284,106 +284,63 @@ async function handlePermissionCallback(ctx: Context): Promise<void> {
   const action = parts[1]; // 'allow', 'always', or 'deny'
   const requestId = parts.slice(2).join(":");
 
-  // For "always" — treat as allow + save auto-approve rule
-  const dbAction = action === "always" ? "allow" : action;
-
   const chatId = String(ctx.chat?.id ?? "");
 
-  // Idempotency guard: ignore if already handled (Telegram may deliver callback twice)
-  const current = await sql`SELECT status FROM permission_requests WHERE id = ${requestId} AND chat_id = ${chatId}`;
-  if (!current[0] || current[0].status !== "pending") {
+  // Answering is one conditional update, so a callback Telegram delivers twice
+  // finds nothing pending the second time.
+  const always = action === "always"
+    ? await permissionService.answerAlways(requestId, process.env.HOST_CLAUDE_CONFIG, chatId)
+    : null;
+  const result = action === "always"
+    ? always
+    : await permissionService.answer(requestId, action === "allow" ? "allow" : "deny", chatId);
+  if (!result) {
     await ctx.answerCallbackQuery({ text: "Already handled" });
     return;
   }
 
-  const newStatus = dbAction === "allow" ? "approved" : "rejected";
-  await permissionService.transition(requestId, newStatus);
+  // The body as it was rendered, kept so the answer is a concatenation rather
+  // than a parse. Reading it back off the message was the bug: `message.text`
+  // is the plain text with every entity stripped, so a fenced change survived
+  // the question and not the answer.
+  //
+  // A request that was already pending when this shipped has no stored body.
+  // It falls back to what it would have done before — plain text, no
+  // parse_mode — rather than answering with an empty message.
+  const storedBody: string | null = result.rendered_body ?? null;
+  const originalText = ctx.callbackQuery?.message?.text ?? "";
+  // Match both old (Russian) and new (English) header for backward compat
+  const descPart = originalText.replace(/^🔐 (Allow\?|Разрешить\?)\n*/, "").trim();
+  const answered = (outcome: Outcome, toolName?: string): Promise<unknown> =>
+    storedBody
+      ? ctx.editMessageText(renderAnswered(outcome, storedBody, toolName), {
+          parse_mode: "HTML",
+          reply_markup: NO_KEYBOARD,
+        }).catch(() => {})
+      : ctx.editMessageText(renderAnswered(outcome, descPart, toolName), {
+          // No parse_mode: this text came back off the message as plain text
+          // and is not escaped. The keyboard still has to go — three live
+          // buttons under an answered request is the same defect either way.
+          reply_markup: NO_KEYBOARD,
+        }).catch(() => {});
 
-  const result = await sql`
-    UPDATE permission_requests SET response = ${dbAction} WHERE id = ${requestId} AND chat_id = ${chatId} RETURNING id, tool_name, session_id, rendered_body
-  `;
-
-  if (result.length > 0) {
-    // The body as it was rendered, kept so the answer is a concatenation rather
-    // than a parse. Reading it back off the message was the bug: `message.text`
-    // is the plain text with every entity stripped, so a fenced change survived
-    // the question and not the answer.
-    //
-    // A request that was already pending when this shipped has no stored body.
-    // It falls back to what it would have done before — plain text, no
-    // parse_mode — rather than answering with an empty message.
-    const storedBody: string | null = result[0].rendered_body ?? null;
-    const originalText = ctx.callbackQuery?.message?.text ?? "";
-    // Match both old (Russian) and new (English) header for backward compat
-    const descPart = originalText.replace(/^🔐 (Allow\?|Разрешить\?)\n*/, "").trim();
-    const answered = (outcome: Outcome, toolName?: string): Promise<unknown> =>
-      storedBody
-        ? ctx.editMessageText(renderAnswered(outcome, storedBody, toolName), {
-            parse_mode: "HTML",
-            reply_markup: NO_KEYBOARD,
-          }).catch(() => {})
-        : ctx.editMessageText(renderAnswered(outcome, descPart, toolName), {
-            // No parse_mode: this text came back off the message as plain text
-            // and is not escaped. The keyboard still has to go — three live
-            // buttons under an answered request is the same defect either way.
-            reply_markup: NO_KEYBOARD,
-          }).catch(() => {});
-
-    if (action === "always") {
-      const toolName = result[0].tool_name;
-      const sessionId = result[0].session_id;
-
-      // Add to auto-approve in both project and global settings
-      const settingsPaths: string[] = [];
-      const hostConfig = process.env.HOST_CLAUDE_CONFIG;
-
-      // Project settings (use Claude Code convention: ~/.claude/projects/{encoded-path}/)
-      const sessionRows = await sql`SELECT project_path FROM sessions WHERE id = ${sessionId}`;
-      const projectPath = sessionRows[0]?.project_path;
-      if (projectPath && hostConfig) {
-        const encodedPath = projectPath.replace(/\//g, "-");
-        settingsPaths.push(`${hostConfig}/projects/${encodedPath}/settings.local.json`);
-      }
-
-      // Global settings (host path mounted into Docker)
-      if (hostConfig) {
-        settingsPaths.push(`${hostConfig}/settings.local.json`);
-      }
-
-      // MCP tools use plain name or wildcard (mcp__server__tool), not ToolName(*) pattern
-      const isMcp = toolName.startsWith("mcp__");
-      const pattern = isMcp ? toolName : `${toolName}(*)`;
-      for (const settingsPath of settingsPaths) {
-        try {
-          let settings: any = {};
-          try {
-            settings = JSON.parse(await Bun.file(settingsPath).text());
-          } catch {}
-          if (!settings.permissions) settings.permissions = {};
-          if (!settings.permissions.allow) settings.permissions.allow = [];
-          if (!settings.permissions.allow.includes(pattern)) {
-            settings.permissions.allow.push(pattern);
-            const dir = settingsPath.split("/").slice(0, -1).join("/");
-            await import("fs/promises").then((fs) => fs.mkdir(dir, { recursive: true }));
-            await Bun.write(settingsPath, JSON.stringify(settings, null, 2) + "\n");
-            logger.info({ pattern, path: settingsPath }, "auto-approve pattern added");
-          }
-        } catch (err) {
-          logger.error({ err, path: settingsPath }, "failed to write auto-approve settings");
-        }
-      }
-
-      await answered("always", toolName);
-      await ctx.answerCallbackQuery({ text: `Always: ${toolName}` }).catch(() => {});
-    } else if (action === "allow") {
-      await answered("allow");
-      await ctx.answerCallbackQuery({ text: "Allowed" }).catch(() => {});
+  if (action === "always") {
+    if (always?.remembered) {
+      const scope = result.tool_name === "Bash" ? "this command, in this project" : "in this project";
+      await answered("always", `${result.tool_name} — ${scope}`);
+      await ctx.answerCallbackQuery({ text: `Always allowed: ${scope}` }).catch(() => {});
     } else {
-      await answered("deny");
-      await ctx.answerCallbackQuery({ text: "Denied" }).catch(() => {});
+      // Say so: a button that reads "Always" and quietly allows once is how
+      // the next prompt becomes a surprise.
+      await answered("allow");
+      await ctx.answerCallbackQuery({ text: "Allowed once — this request can't be remembered" }).catch(() => {});
     }
+  } else if (action === "allow") {
+    await answered("allow");
+    await ctx.answerCallbackQuery({ text: "Allowed" }).catch(() => {});
   } else {
-    await ctx.answerCallbackQuery({ text: "Request expired" }).catch(() => {});
+    await answered("deny");
+    await ctx.answerCallbackQuery({ text: "Denied" }).catch(() => {});
   }
 }
 

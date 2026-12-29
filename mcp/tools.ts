@@ -8,7 +8,7 @@ import { tryAutoLink } from "./pending-expects.ts";
 import { scanProjectKnowledge } from "../memory/project-scanner.ts";
 import { maybeAttachVoice } from "../utils/tts.ts";
 import { handleSkillView } from "../utils/skill-handlers.ts";
-import { distillSkill, listAgentSkills, approveSkill, rejectSkill, validateSkillInput } from "../utils/skill-distiller.ts";
+import { distillSkill, listAgentSkills, validateSkillInput } from "../utils/skill-distiller.ts";
 import { sendSkillApprovalMessage } from "../utils/skill-approval.ts";
 import { runCurator, getCuratorRuns } from "../utils/curator.ts";
 import { validateReplyGate } from "../orchestrator/gate.ts";
@@ -221,18 +221,6 @@ export const TOOL_DEFINITIONS = [
         transcript: { type: "string", description: "Session transcript for distillation" },
       },
       required: ["transcript"],
-    },
-  },
-  {
-    name: "save_skill",
-    description: "Approve or reject a proposed skill",
-    inputSchema: {
-      type: "object" as const,
-      properties: {
-        skill_id: { type: "number", description: "Skill ID from propose_skill response" },
-        approved: { type: "boolean", description: "Approve (true) or reject (false)" },
-      },
-      required: ["skill_id", "approved"],
     },
   },
   {
@@ -658,19 +646,6 @@ export async function executeTool(
         });
       }
       return text(JSON.stringify(result));
-    }
-
-    case "save_skill": {
-      const skillId = Number(args.skill_id);
-      const approved = Boolean(args.approved);
-
-      if (approved) {
-        const ok = await approveSkill(skillId);
-        return text(JSON.stringify({ success: ok, action: "approved" }));
-      } else {
-        const ok = await rejectSkill(skillId);
-        return text(JSON.stringify({ success: ok, action: "rejected" }));
-      }
     }
 
     case "list_agent_skills": {

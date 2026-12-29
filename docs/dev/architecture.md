@@ -135,7 +135,7 @@ Claude Code's `settings.json` registers `channel.ts` as an MCP server named `hel
 
 **Secondary flow (tool calls):** Claude Code → reply, remember, recall, permissions, TTS, polls
 
-Tools exposed: `reply`, `remember`, `recall`, `forget`, `update_status`, `list_memories`, `search_project_context`, `scan_project_knowledge`, `react`, `edit_message`, `send_photo`, `send_poll`, `skill_view`, `propose_skill`, `save_skill`, `list_agent_skills`, `curator_run`, `curator_status` (18 tools total).
+Tools exposed: `reply`, `remember`, `recall`, `forget`, `update_status`, `list_memories`, `search_project_context`, `scan_project_knowledge`, `react`, `edit_message`, `send_photo`, `send_poll`, `skill_view`, `propose_skill`, `list_agent_skills`, `curator_run`, `curator_status` (17 tools total).
 
 Permission gating runs exclusively on this transport: when Claude Code is about to perform a destructive operation, it emits a `notifications/claude/channel/permission_request` notification. `PermissionHandler` intercepts it, checks auto-approve patterns, and if no match, sends an interactive Telegram message with `✅ Yes / ✅ Always / ❌ No` buttons and polls `permission_requests` at 500 ms until the user responds.
 
@@ -147,7 +147,7 @@ Claude Code's `settings.json` also registers `http://localhost:3847/mcp` as an M
 
 **Primary flow (outbound):** Claude Code tool calls → bot/DB/Telegram
 
-Tools exposed: `remember`, `recall`, `forget`, `list_memories`, `reply`, `react`, `edit_message`, `send_photo`, `list_sessions`, `session_info`, `set_session_name`, `scan_project_knowledge`, `search_project_context`, `skill_view`, `propose_skill`, `save_skill`, `list_agent_skills`, `curator_run`, `curator_status` (19 tools total).
+Tools exposed: `remember`, `recall`, `forget`, `list_memories`, `reply`, `react`, `edit_message`, `send_photo`, `list_sessions`, `session_info`, `set_session_name`, `scan_project_knowledge`, `search_project_context`, `skill_view`, `propose_skill`, `list_agent_skills`, `curator_run`, `curator_status` (18 tools total).
 
 The key session-linking tool is `set_session_name`, which Claude Code calls at startup. The `SessionManager.adoptOrRename()` method finds the `channel.ts` session for the same `project_path` and links both MCP transports to the same DB session record, so tool calls from either transport share the same session context and memory.
 
@@ -330,7 +330,7 @@ Claude Code emits a permission notification before any destructive operation (fi
 8.  User taps a button in Telegram:
     └── bot/callbacks.ts handlePermissionCallback fires.
     └── UPDATE permission_requests status='approved' or 'rejected'.
-    └── [Always] append pattern to settings.local.json (project + global).
+    └── [Always] append the rule to the project's settings.local.json (Bash: this exact command only).
     └── [Always] reload auto-approve rules in PermissionHandler.
 
 9.  Polling detects the response (or 10-minute timeout auto-denies).
@@ -350,7 +350,7 @@ Claude Code emits a permission notification before any destructive operation (fi
 | `/system` command | `isAdmin()` vs `TELEGRAM_CHAT_ID` | — | Per-request |
 | Dashboard (main) | Telegram Login Widget → JWT HS256 `HttpOnly` cookie | `SameSite=Lax; Secure` | 7 days |
 | Telegram Mini App | `initData` HMAC-SHA256 → JWT Bearer token | `Authorization: Bearer` header | — |
-| MCP endpoint (`/mcp`) | IP allowlist (loopback + `172.16.0.0/12`) | — | Per-connection |
+| MCP endpoint (`/mcp`) | Direct local connection (loopback + `172.16.0.0/12`, no proxy headers) and shared token | `x-helyx-hook-token` header | Permanent |
 | CSRF | `Origin` vs `Host` comparison on non-GET requests | — | Per-request |
 | JWT secret | `JWT_SECRET` env or `HMAC(sha256, "jwt:" + bot_token)` | — | — |
 

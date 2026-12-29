@@ -177,7 +177,14 @@ bun cli.ts mcp-register
 
 This runs:
 ```bash
-claude mcp add --transport http -s user helyx http://localhost:3847/mcp
+claude mcp add-json -s user helyx '{
+  "type": "http",
+  "url": "http://localhost:3847/mcp",
+  "headers": {
+    "x-helyx-hook-token": "<contents of ~/.claude/helyx-hook-token on the server>",
+    "x-helyx-project": "${HELYX_PROJECT_PATH:-}"
+  }
+}'
 claude mcp add-json -s user helyx-channel '{"command":"bun","args":["/path/to/helyx/channel.ts"],...}'
 ```
 
@@ -256,6 +263,7 @@ helyx/
 │   ├── admin-daemon.ts       # Drains admin_commands table; executes host-side shell ops
 │   ├── run-cli.sh            # Auto-restart wrapper for Claude Code CLI in tmux
 │   ├── backup-db.sh          # Daily pg_dump + gzip + rotation (7 backups)
+│   ├── restore-db.sh         # Restore a backup, keeping the replaced database
 │   ├── save-session-facts.sh # Claude Code Stop hook; POSTs transcript to MCP API
 │   └── helyx.service         # systemd service unit
 │
@@ -359,6 +367,7 @@ bun cleanup/runner.ts
 | Rebuild + restart Docker bot | `docker compose up -d --build bot` |
 | Follow bot logs | `docker compose logs bot -f --tail 50` |
 | Run DB backup | `helyx backup` |
+| Restore a DB backup | `helyx restore <file>` |
 | List active sessions | `helyx sessions` |
 | Show bot health | `helyx status` |
 | Re-register MCP servers | `helyx mcp-register` |

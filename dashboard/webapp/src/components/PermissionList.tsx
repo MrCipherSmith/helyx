@@ -8,7 +8,7 @@ export function PermissionList({ session }: Props) {
   const [perms, setPerms] = useState<PermissionRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [pending, setPending] = useState<Set<number>>(new Set());
+  const [pending, setPending] = useState<Set<string>>(new Set());
 
   const load = useCallback(() => {
     setLoading(true);
@@ -26,7 +26,7 @@ export function PermissionList({ session }: Props) {
     return () => clearInterval(t);
   }, [load]);
 
-  async function respond(id: number, response: "allow" | "deny") {
+  async function respond(id: string, response: "allow" | "deny") {
     setPending((p) => new Set(p).add(id));
     try {
       await api.permissions.respond(id, response);
@@ -38,7 +38,7 @@ export function PermissionList({ session }: Props) {
     }
   }
 
-  async function always(id: number) {
+  async function always(id: string) {
     setPending((p) => new Set(p).add(id));
     try {
       await api.permissions.always(id);
@@ -107,7 +107,7 @@ export function PermissionList({ session }: Props) {
                 onClick={() => always(perm.id)}
                 disabled={pending.has(perm.id)}
                 className="py-2 px-3 rounded-xl text-sm font-medium bg-blue-500/90 text-white active:bg-blue-600 disabled:opacity-50"
-                title="Always Allow this tool"
+                title="Always allow this in this project"
               >
                 ♾️
               </button>

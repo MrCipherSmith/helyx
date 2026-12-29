@@ -16,7 +16,7 @@ import { channelLogger } from "../logger.ts";
 import { REPLY_TOOL_DESCRIPTION } from "./reply-rule.ts";
 import { scanProjectKnowledge } from "../memory/project-scanner.ts";
 import { handleSkillView } from "../utils/skill-handlers.ts";
-import { distillSkill, listAgentSkills, approveSkill, rejectSkill, validateSkillInput } from "../utils/skill-distiller.ts";
+import { distillSkill, listAgentSkills, validateSkillInput } from "../utils/skill-distiller.ts";
 import { sendSkillApprovalMessage } from "../utils/skill-approval.ts";
 import { runCurator, getCuratorRuns } from "../utils/curator.ts";
 import { validateReplyGate } from "../orchestrator/gate.ts";
@@ -317,18 +317,6 @@ const TOOL_DEFINITIONS = [
             transcript: { type: "string", description: "Session transcript for distillation" },
           },
           required: ["transcript"],
-        },
-      },
-      {
-        name: "save_skill",
-        description: "Approve or reject a proposed skill",
-        inputSchema: {
-          type: "object",
-          properties: {
-            skill_id: { type: "number", description: "Skill ID" },
-            approved: { type: "boolean", description: "Approve or reject" },
-          },
-          required: ["skill_id", "approved"],
         },
       },
       {
@@ -1029,19 +1017,6 @@ async function handleSkillTool(
           });
         }
         return text(JSON.stringify(result));
-      }
-
-      case "save_skill": {
-        const skillId = Number(args!.skill_id);
-        const approved = Boolean(args!.approved);
-
-        if (approved) {
-          const ok = await approveSkill(skillId);
-          return text(JSON.stringify({ success: ok, action: "approved" }));
-        } else {
-          const ok = await rejectSkill(skillId);
-          return text(JSON.stringify({ success: ok, action: "rejected" }));
-        }
       }
 
       case "list_agent_skills": {

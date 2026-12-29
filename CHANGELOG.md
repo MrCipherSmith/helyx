@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### fix: findings of the December 2026 project review
+
+**Upgrade with `helyx full-restart`.** `/mcp` now requires a token, and the
+restart registers it for you. A laptop set up with `helyx remote` has to run it
+again.
+
+Access and permissions:
+
+- `/mcp` accepts only direct local connections that carry the installation's
+  token. The Cloudflare guide publishes only the paths Telegram needs.
+- `save_skill` is gone from both MCP servers. A proposed skill is approved in
+  Telegram, by the operator.
+- "Always" applies to one project instead of every project, and for Bash to
+  that exact command. **Rules saved earlier stay in force**: look for `Bash(*)`
+  in `~/.claude/settings.local.json` and in
+  `~/.claude/projects/*/settings.local.json` and remove it if you don't want it.
+- Sessions start without helyx's own credentials in their environment, and a
+  project's `.env` may set only API keys, `*_TOKEN` values and `ANTHROPIC_MODEL`.
+  Add other names to `HELYX_PROJECT_ENV_ALLOW` in helyx's `.env`.
+- `.env` and the generated channel config are readable by their owner only.
+
+Reliability:
+
+- Stop and Start no longer repeat messages that were already answered, and a
+  message claimed by a session that crashed is delivered again.
+- Supervisor checks cover every project instead of only those in the `bots`
+  tmux session.
+- A bot restart keeps permission requests that are still waiting for an answer.
+- The Mini App can answer permission requests again.
+- A session keeps running through a database outage and reconnects.
+
+Installing and data:
+
+- Re-running `install.sh` updates an installation made from a release tag, and
+  stops if it cannot.
+- Dependencies are locked: `bun.lock` is committed for all three packages.
+- `helyx restore <file>`; backups default to `~/backups/helyx` and no longer mix
+  `pg_dump` warnings into the dump.
+
 ## v1.59.1
 
 ### fix(channel): the response guard's stuck cap assumed every provider streams

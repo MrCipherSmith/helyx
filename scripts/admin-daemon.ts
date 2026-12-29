@@ -26,6 +26,8 @@ import { runCurator, getLastCuratorRun } from "../utils/curator.ts";
 import { takeRestartLease, releaseRestartLease, heldMessage } from "../utils/restart-lease.ts";
 import { sendCuratorSummary } from "../utils/skill-approval.ts";
 import { authorizeRestart, GATED_RESTART_COMMANDS } from "./restart-gate.ts";
+import { requeueUnansweredForProject } from "../services/requeue-on-stop.ts";
+import { isValidProjectName } from "../utils/project-name.ts";
 
 const BOT_DIR = resolve(import.meta.dir, "..");
 const CLI = resolve(BOT_DIR, "cli.ts");
@@ -525,6 +527,11 @@ async function processCommand(row: { id: bigint; command: string; payload: any }
         // not in `projects` at all.
         const [configured] = await sql`SELECT name FROM projects WHERE path = ${path}`;
         const name = (configured?.name as string | undefined) ?? path.split("/").pop() ?? path;
+        // The name reaches the same shell the path does. `helyx add` validates
+        // it; a row written any other way has not been through that check.
+        if (!isValidProjectName(name)) {
+          result = { ok: false, output: `invalid project name: ${name}` }; break;
+        }
         // Add window to existing tmux session or start a new session
         const hasSession = await runShell("tmux has-session -t bots 2>/dev/null");
         if (hasSession.ok) {
@@ -879,7 +886,7 @@ async function processCommand(row: { id: bigint; command: string; payload: any }
         }
         if (!name) { result = { ok: false, output: "missing name" }; break; }
         // Validate name to prevent shell injection
-        if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
+        if (!isValidProjectName(name)) {
           result = { ok: false, output: `invalid project name: ${name}` }; break;
         }
         // A2 — gated, `full` downtime: nothing restarts a stopped project's
@@ -893,25 +900,12 @@ async function processCommand(row: { id: bigint; command: string; payload: any }
         // No lease: proj_stop never took one.
         const authorized = await authorizeOrRefuse();
         if (!authorized.ok) { result = authorized.result; break; }
-        // Reset in-flight messages (delivered=true but Claude not yet responded) so they
-        // get re-delivered to the new session after restart. Only touches messages from
-        // the last 30 min — older ones were almost certainly already processed.
-        // claimed_at is cleared alongside delivered (flow 065 AC8): the poller's
-        // dequeue query now filters on `claimed_at IS NULL`, so a row left with
-        // delivered=false but claimed_at still set from its original claim would
-        // never be re-selected — silently stuck instead of re-delivered.
+        // Give back what Claude was handed and had not answered, so the next
+        // session gets it. Answered messages stay answered.
         if (project_id) {
-          const resetResult = await sql`
-            UPDATE message_queue SET delivered = false, claimed_at = NULL
-            WHERE session_id IN (
-              SELECT id FROM sessions WHERE project_id = ${project_id} AND source = 'remote'
-            )
-              AND delivered = true
-              AND forwarded_at IS NULL
-              AND created_at > NOW() - INTERVAL '30 minutes'
-          `;
-          if (resetResult.count > 0) {
-            console.log(`[admin-daemon] proj_stop: reset ${resetResult.count} in-flight message(s) for project ${project_id}`);
+          const requeued = await requeueUnansweredForProject(sql, Number(project_id));
+          if (requeued > 0) {
+            console.log(`[admin-daemon] proj_stop: re-queued ${requeued} unanswered message(s) for project ${project_id}`);
           }
         }
         // Kill ALL windows for this project — tmux only kills the first match per call.

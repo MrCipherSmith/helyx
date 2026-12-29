@@ -1170,6 +1170,19 @@ const migrations: Migration[] = [
       await tx`ALTER TABLE providers DROP COLUMN IF EXISTS streams`;
     },
   },
+  {
+    version: 58,
+    name: "permission_requests.always_pattern — what Always will remember",
+    up: async (tx) => {
+      // Only the channel sees the command itself; the buttons are handled in
+      // the bot and the Mini App. NULL means the request can be allowed once
+      // but not remembered.
+      await tx`ALTER TABLE permission_requests ADD COLUMN IF NOT EXISTS always_pattern TEXT`;
+    },
+    down: async (tx) => {
+      await tx`ALTER TABLE permission_requests DROP COLUMN IF EXISTS always_pattern`;
+    },
+  },
 ];
 
 // --- Public API ---

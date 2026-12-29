@@ -293,7 +293,7 @@ channel/permissions.ts polls → reads status → sends JSON-RPC response to Cla
 Claude CLI continues (if approved) or aborts tool (if rejected)
 ```
 
-"Always" also writes `ToolName(*)` pattern to `settings.local.json` so future requests are auto-approved without Telegram.
+"Always" also remembers the request for this project: `ToolName(*)` for most tools, and for Bash only that exact command. A command that was shortened or contained a hidden secret is allowed once.
 
 ---
 
