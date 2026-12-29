@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### feat: a morning digest in the supervisor topic
+
+- Once a day, at 09:00 host time, one message says who is waiting for you and
+  what each project answered in the last 24 hours. Questions and permission
+  requests that timed out overnight count as waiting until you write to that
+  session. Set `MORNING_DIGEST_AT` to another time, or to `off`.
+- `/api/stats/claude-code` counts each API response once. Claude Code writes a
+  response as several transcript lines that repeat its usage, so token and cost
+  totals were too high. The digest shows no cost yet: output tokens in a
+  transcript can be a placeholder, and that is not solved here.
+
 ### fix: findings of the December 2026 project review
 
 **Upgrade with `helyx full-restart`.** `/mcp` now requires a token, and the
