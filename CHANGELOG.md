@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### feat: say when Claude Code changes version
+
+helyx relies on parts of Claude Code that can change in any release, and Claude
+Code updates itself. The first session started on a version this host has not
+run before now sends one message to the supervisor topic, with the command that
+puts the previous version back.
+
+`helyx setup` and `helyx mcp-register` put Claude Code on its `stable` update
+channel, about a week behind, with the installed version as the minimum. A
+channel you already chose is kept. **On an existing installation, run
+`helyx mcp-register` once.** See `docs/claude-code-versions.md`.
+
 ### fix: findings of the December 2026 project review
 
 **Upgrade with `helyx full-restart`.** `/mcp` now requires a token, and the

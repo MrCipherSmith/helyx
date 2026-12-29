@@ -109,7 +109,7 @@ if ! check bun; then
 fi
 
 if ! check claude; then
-  echo -e "    ${DIM}Install: npm install -g @anthropic-ai/claude-code${NC}"
+  echo -e "    ${DIM}Install: npm install -g @anthropic-ai/claude-code@stable${NC}"
   echo -e "    ${DIM}Optional — needed only for Claude Code sessions${NC}"
 fi
 
