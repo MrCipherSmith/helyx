@@ -186,8 +186,14 @@ describeWithDb("with a database", () => {
   });
 
   describe("backup and restore", () => {
-    /** Runs what the scripts would run inside the container on this machine. */
-    function run(script: string, args: string[]) {
+    /**
+     * Runs what the scripts would run inside the container on this machine.
+     *
+     * Never spawnSync: it freezes this process, and with it any database pool
+     * that is logging in at that moment. Postgres makes DROP DATABASE wait for
+     * that login, up to its 60-second authentication timeout.
+     */
+    async function run(script: string, args: string[]) {
       const url = new URL(db.url);
       const bin = join(dir, "bin");
       mkdirSync(bin, { recursive: true });
@@ -205,25 +211,30 @@ fi
 exec "$@"
 `);
       chmodSync(join(bin, "docker"), 0o755);
-      const proc = Bun.spawnSync(["bash", join(import.meta.dir, "../../scripts", script), ...args], {
+      const proc = Bun.spawn(["bash", join(import.meta.dir, "../../scripts", script), ...args], {
+        stdout: "pipe",
+        stderr: "pipe",
         env: {
           PATH: `${bin}:${process.env.PATH}`, HOME: dir, DB_NAME: db.name, DB_USER: decodeURIComponent(url.username),
           PGHOST: url.hostname, PGPORT: url.port || "5432", PGPASSWORD: decodeURIComponent(url.password),
         },
       });
-      return { code: proc.exitCode, out: proc.stdout.toString() + proc.stderr.toString() };
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+      ]);
+      return { code, out: stdout + stderr };
     }
 
     const tools = Bun.which("pg_dump") && Bun.which("psql");
     test.skipIf(!tools)("a backup restores, and a bad file changes nothing", async () => {
       await reply(1);
-      const made = run("backup-db.sh", []);
+      const made = await run("backup-db.sh", []);
       expect(made.out).toContain("[backup] OK");
       const folder = join(dir, "backups/helyx");
       const file = join(folder, readdirSync(folder)[0]!);
 
       // Refused while anything is connected, this test's own pool included.
-      const busy = run("restore-db.sh", [file, "--yes"]);
+      const busy = await run("restore-db.sh", [file, "--yes"]);
       expect(busy.code).toBe(1);
       expect(busy.out).toContain("connection(s) still use");
 
@@ -234,9 +245,9 @@ exec "$@"
 
       const bad = join(dir, "bad.sql.gz");
       writeFileSync(bad, Bun.gzipSync(new TextEncoder().encode("CREATE TABLE x (id int);\nnot sql;\n")));
-      expect(run("restore-db.sh", [bad, "--yes"]).out).toContain("is unchanged");
+      expect((await run("restore-db.sh", [bad, "--yes"])).out).toContain("is unchanged");
 
-      const restored = run("restore-db.sh", [file, "--yes"]);
+      const restored = await run("restore-db.sh", [file, "--yes"]);
       expect(restored.out).toContain("[restore] OK");
       const previous = /kept in '([^']+)'/.exec(restored.out)![1]!;
 

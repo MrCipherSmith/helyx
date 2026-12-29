@@ -234,6 +234,7 @@ A second queue table, `admin_commands`, extends the same pattern to cover host-s
 
 4.  Route target resolution:
     ├── mode=standalone  → direct Anthropic API call (no channel.ts involved)
+    ├── mode=unselected  → ask the user to pick a session; nothing is forwarded
     ├── mode=disconnected → reply with "session not active" error
     └── mode=cli         → proceed to queue
 

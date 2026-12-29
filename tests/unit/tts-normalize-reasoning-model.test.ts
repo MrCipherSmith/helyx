@@ -17,11 +17,13 @@ import { describe, test, expect, afterEach } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { synthesize } from "../../utils/tts.ts";
 import { CONFIG } from "../../config.ts";
+import { resetBoundaryPolicyCache } from "../../utils/external-boundary-scan.ts";
 
 const realFetch = globalThis.fetch;
 const realSpawn = Bun.spawn;
 const realWhich = Bun.which;
-const settings = CONFIG as { TTS_PROVIDER: string; OPENROUTER_API_KEY: string };
+const settings = CONFIG as { TTS_PROVIDER: string; OPENROUTER_API_KEY: string; EXTERNAL_BOUNDARY_SCAN_ENABLED: boolean };
+const realScan = settings.EXTERNAL_BOUNDARY_SCAN_ENABLED;
 const realProvider = settings.TTS_PROVIDER;
 const realOpenRouterKey = settings.OPENROUTER_API_KEY;
 
@@ -47,6 +49,11 @@ interface Captured {
  */
 function install(options: { groqFails?: boolean } = {}): Captured {
   const captured: Captured = {};
+
+  // The scan in front of this call has its own tests; without `keryx` on the
+  // machine it would keep the text here and there would be no call to look at.
+  settings.EXTERNAL_BOUNDARY_SCAN_ENABLED = false;
+  resetBoundaryPolicyCache();
 
   globalThis.fetch = (async (url: unknown, init?: { body?: string }) => {
     const target = String(url);
@@ -92,6 +99,8 @@ afterEach(() => {
   (Bun as { spawn: unknown }).spawn = realSpawn;
   (Bun as { which: unknown }).which = realWhich;
   settings.TTS_PROVIDER = realProvider;
+  settings.EXTERNAL_BOUNDARY_SCAN_ENABLED = realScan;
+  resetBoundaryPolicyCache();
   settings.OPENROUTER_API_KEY = realOpenRouterKey;
 });
 
