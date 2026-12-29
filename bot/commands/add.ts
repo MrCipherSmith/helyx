@@ -12,9 +12,7 @@ export async function handleAdd(ctx: Context): Promise<void> {
   const chatId = String(ctx.chat!.id);
   const route = await routeMessage(chatId);
 
-  const currentPath = route.mode !== "standalone"
-    ? (route as any).projectPath as string | null
-    : null;
+  const currentPath = route.projectPath ?? null;
 
   if (currentPath) {
     await registerProject(ctx, chatId, currentPath);

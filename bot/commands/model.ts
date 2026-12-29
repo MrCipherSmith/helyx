@@ -31,7 +31,7 @@ export async function handleModel(ctx: Context): Promise<void> {
   const chatId = String(ctx.chat!.id);
   const route = await routeMessage(chatId);
 
-  if (route.mode === "standalone") {
+  if (route.mode === "standalone" || route.mode === "unselected") {
     await ctx.reply("No active CLI session. /switch to a session first.");
     return;
   }

@@ -189,6 +189,31 @@ describe("a file delivered to a CLI session", () => {
   });
 });
 
+describe("a file nobody can take right now", () => {
+  const to = (target: Record<string, unknown>) => deliverMedia(
+    context(), target as unknown as ReturnType<typeof route>, smallImage, "/host/screenshot.png",
+    "Photo", "why does this fail?", "file-1", undefined, "image/jpeg", 4242,
+  );
+
+  test("waits for a session that is restarting, and never reaches the LLM", async () => {
+    await to({ mode: "disconnected", sessionId: 7, sessionName: "helyx", projectPath: "/p" });
+
+    expect(queuedAttachments()).toHaveLength(1);
+    expect(seen.streamed).toEqual([]);
+    expect(seen.replies.join()).toContain("helyx");
+  });
+
+  test("is refused when nothing is selected, or the topic has no project", async () => {
+    await to({ mode: "unselected", sessionId: 0 });
+    await to({ mode: "disconnected", sessionId: 0, sessionName: null });
+
+    expect(db.matching("INSERT")).toEqual([]);
+    expect(seen.streamed).toEqual([]);
+    expect(seen.replies[0]).toContain("/standalone");
+    expect(seen.replies[1]).toContain("/project_add");
+  });
+});
+
 describe("a file delivered to a standalone chat", () => {
   test("an image is inlined into the prompt and the answer comes back", async () => {
     await deliverMedia(

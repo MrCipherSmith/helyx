@@ -4,7 +4,8 @@
  * Five places send helyx content to, or receive it from, a service the operator
  * does not control (see docs/requirements/keryx-adoption-2026-08-12/, §A1):
  *
- *   E1  remote text-to-speech (Yandex / Groq / OpenAI)   utils/tts.ts
+ *   E1  remote text-to-speech, and the LLM that rewrites
+ *       the text for it (Yandex / Groq / OpenAI / OpenRouter)  utils/tts.ts
  *   E2  transcription (Groq)                              utils/transcribe.ts   (posture, not payload)
  *   E3  auxiliary LLM (DeepSeek / OpenRouter)             utils/aux-llm-client.ts
  *   E4  reviewer models                                  services/reviewer-service.ts

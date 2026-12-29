@@ -226,7 +226,7 @@ The MCP server starts as part of `bun main.ts` (Docker). For isolated testing, t
 |---|---|
 | `sessions/manager.ts` | `SessionManager` — in-memory + DB session CRUD; `activeClients`, `liveTransports` maps |
 | `sessions/state-machine.ts` | `transitionSession()`, `canTransition()`; `TRANSITIONS` map; broadcasts `session-state` SSE events |
-| `sessions/router.ts` | `routeMessage(chatId, forumTopicId?)` → `RouteTarget` (standalone / cli / disconnected) |
+| `sessions/router.ts` | `routeMessage(chatId, forumTopicId?)` → `RouteTarget` (standalone / cli / disconnected / unselected) |
 | `sessions/delete.ts` | `deleteSessionCascade(sessionId)` — transactional cascade delete across all child tables |
 
 ### Public API / Exports
