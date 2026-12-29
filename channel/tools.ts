@@ -20,6 +20,7 @@ import { distillSkill, listAgentSkills, validateSkillInput } from "../utils/skil
 import { sendSkillApprovalMessage } from "../utils/skill-approval.ts";
 import { runCurator, getCuratorRuns } from "../utils/curator.ts";
 import { validateReplyGate } from "../orchestrator/gate.ts";
+import type { DeliveryProof } from "./delivery-proof.ts";
 import { containsPath } from "../utils/request-guards.ts";
 
 export interface ToolContext {
@@ -40,6 +41,8 @@ export interface ToolContext {
   /** Returns the Telegram message_id of the incoming message being processed for this chat.
    *  Set by the poller at dequeue time; used by reply() to set ✅ reaction on success. */
   incomingTgMsgId?: (chatId: string) => number | null;
+  /** Knows which messages Claude has seen; reply() closes them. */
+  deliveryProof?: DeliveryProof;
 }
 
 async function embed(text: string, ollamaUrl: string, embeddingModel: string): Promise<number[]> {
@@ -595,10 +598,18 @@ async function handleTelegramTool(
 
         channelLogger.info({ phase: "tools", step: "reply-sent", chatId, chunks: textChunks.length, lost, t: Date.now() }, "perf");
         // 💯 — Claude replied successfully (replaces ⚡)
+        const markReplied = (id: number) => setTelegramReaction(token, chatId, id, "💯").catch(() => {});
         const incomingMsgId = ctx.incomingTgMsgId?.(chatId);
-        if (incomingMsgId) {
-          setTelegramReaction(token, chatId, incomingMsgId, "💯").catch(() => {});
-        }
+        // One reply can answer several messages. Without proof of what Claude
+        // saw, the last one handed over is the best guess. Not awaited: the
+        // reply is out, and nothing about it depends on this.
+        void (sessionId && ctx.deliveryProof
+          ? ctx.deliveryProof.markAnswered(sessionId, chatId)
+          : Promise.resolve([] as number[])
+        ).then((answered) => {
+          if (answered.length > 0) answered.forEach(markReplied);
+          else if (incomingMsgId) markReplied(incomingMsgId);
+        });
         // Delete status non-blocking — don't await, avoids holding up reply return when
         // Telegram rate-limits editMessageText (can block for 60+ seconds otherwise).
         // The step is over: the status closes with its summary, as it always

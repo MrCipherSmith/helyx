@@ -26,13 +26,17 @@ export async function requeueUnansweredForProject(sql: postgres.Sql, projectId: 
       AND mq.delivered = true
       AND mq.forwarded_at IS NULL
       AND mq.created_at > NOW() - make_interval(mins => ${IN_FLIGHT_MINUTES})
-      AND NOT EXISTS (
+      AND mq.answered_at IS NULL
+      -- Seen and not marked answered is unanswered, whatever was said in the chat
+      -- meanwhile: a reply sent before Claude saw this message was about another.
+      -- Without that proof, any reply after the hand-over counts, as before.
+      AND (mq.seen_at IS NOT NULL OR NOT EXISTS (
         SELECT 1 FROM messages m
         WHERE m.session_id = mq.session_id
           AND m.chat_id = mq.chat_id
           AND m.role = 'assistant'
           AND m.created_at > COALESCE(mq.claimed_at, mq.created_at)
-      )
+      ))
     ORDER BY mq.created_at
   `;
 

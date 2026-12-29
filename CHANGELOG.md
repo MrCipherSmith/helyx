@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### feat: proof that Claude got a Telegram message
+
+`delivered` in `message_queue` only ever meant "written to Claude Code's pipe".
+The channel now looks for the message in Claude Code's own session transcript
+and records `seen_at` when it appears there, and `answered_at` on the first
+reply after that.
+
+- **⚡ now means Claude has the message.** Until then it keeps 👀, for example
+  while it waits behind a long turn.
+- **💯 goes to every message a reply answers**, not only to the last one sent.
+- The supervisor's "message re-sent" alert says whether Claude had received the
+  message.
+- `bun scripts/probe-channel-delivery.ts` checks that the transcript still
+  records messages this way. Run it after a Claude Code update if ⚡ stops
+  appearing.
+
+**Upgrade with `helyx full-restart`**: the bot applies the migration, the
+sessions pick up the channel.
+
+### fix: an unanswered question is re-sent once, not every ten minutes
+
+The supervisor looked for its "already re-sent" mark on a copy of the text that
+never carries it, so one unanswered question went to Claude again every ten
+minutes until it was half an hour old.
+
 ### feat: review findings in Telegram, per project
 
 - The automatic review of a settled branch now posts a card with the findings

@@ -113,6 +113,15 @@ describe("a message that has gone unanswered is put back", () => {
     expect(text).toContain("почему упало?");
   });
 
+  test("the alert says whether Claude had received the message", async () => {
+    const alertFor = async (seen_at: Date | null) => {
+      await checkUnansweredMessages(worldWith({ seen_at }).db.sql as never);
+      return String((http.last(SEND)?.body as { text?: string })?.text ?? "");
+    };
+    expect(await alertFor(new Date())).toContain("Claude получил сообщение");
+    expect(await alertFor(null)).toContain("не подтвердил получение");
+  });
+
   test("a long message is previewed, not pasted whole into the alert", async () => {
     const { db } = worldWith({ content: "x".repeat(400) });
 
@@ -158,6 +167,18 @@ describe("a message that has already had its retry is left alone", () => {
 
     // Retrying it here would start a loop between this sweep and the channel's
     // response guard, each re-queueing what the other just re-queued.
+    expect(db.count(INSERT_QUEUE)).toBe(0);
+    expect(http.count(SEND)).toBe(0);
+  });
+
+  test("the mark is found on the queue row, where it really is", async () => {
+    // `messages` keeps the text as the operator wrote it, so on a live host the
+    // mark is only ever here. Looking at `content` alone re-sent one question
+    // every ten minutes.
+    const { db } = worldWith({ queued_content: markRequeued("почему упало?", "Re-injected.") });
+
+    await checkUnansweredMessages(db.sql as never);
+
     expect(db.count(INSERT_QUEUE)).toBe(0);
     expect(http.count(SEND)).toBe(0);
   });
