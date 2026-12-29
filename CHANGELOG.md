@@ -18,6 +18,18 @@
 **Upgrade with `helyx full-restart`**: the bot applies the migration and answers
 the buttons, the host's supervisor posts the cards.
 
+### feat: say when Claude Code changes version
+
+helyx relies on parts of Claude Code that can change in any release, and Claude
+Code updates itself. The first session started on a version this host has not
+run before now sends one message to the supervisor topic, with the command that
+puts the previous version back.
+
+`helyx setup` and `helyx mcp-register` put Claude Code on its `stable` update
+channel, about a week behind, with the installed version as the minimum. A
+channel you already chose is kept. **On an existing installation, run
+`helyx mcp-register` once.** See `docs/claude-code-versions.md`.
+
 ### feat: a morning digest in the supervisor topic
 
 - Once a day, at 09:00 host time, one message says who is waiting for you and
