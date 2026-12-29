@@ -228,7 +228,7 @@ function registerTools(server: McpServer, bot: Bot | null, getClientId?: () => s
 
   server.tool(
     "skill_view",
-    "Load a skill and return its content with inline shell tokens expanded. Use this when you need to read a skill file that contains dynamic context via !`cmd` syntax.",
+    "Load a skill and return its content. Inline !`cmd` shell tokens are expanded for skill files on disk; in agent-created skills stored in the database they are returned as plain text and never run.",
     {
       name: z.string().describe("Skill name (kebab-case, e.g. 'git-state')"),
     },
@@ -236,37 +236,10 @@ function registerTools(server: McpServer, bot: Bot | null, getClientId?: () => s
   );
 
   server.tool(
-    "propose_skill",
-    "Propose a new agent-created skill from session transcript. Distills the workflow into a SKILL.md and sends a Telegram approval message.",
-    {
-      name: z.string().optional().describe("Suggested skill name (kebab-case)"),
-      description: z.string().optional().describe("One-line description starting with 'Use when'"),
-      body: z.string().optional().describe("SKILL.md body"),
-      transcript: z.string().describe("Session transcript for distillation"),
-      chat_id: z.string().optional().describe("Telegram chat ID for approval message"),
-    },
-    async (args) => exec("propose_skill", args),
-  );
-
-  server.tool(
     "list_agent_skills",
     "List all active agent-created skills",
     {},
     async (args) => exec("list_agent_skills", args),
-  );
-
-  server.tool(
-    "curator_run",
-    "Manually trigger a curator run to review agent-created skills",
-    {},
-    async (args) => exec("curator_run", args),
-  );
-
-  server.tool(
-    "curator_status",
-    "Get curator run history",
-    { limit: z.number().optional().describe("Number of runs to return (default 10)") },
-    async (args) => exec("curator_status", args),
   );
 }
 

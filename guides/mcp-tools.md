@@ -46,11 +46,8 @@ camelCase as an earlier version of this doc claimed.
 | Tool | Parameters | Description |
 |---|---|---|
 | `scan_project_knowledge` | `project_path?`, `force_rescan?` | Scan a project directory and save structural knowledge (tech stack, architecture, entry points, setup) to long-term memory. `force_rescan` archives existing knowledge and rescans from scratch (default `false`). |
-| `skill_view` | `name` | Load a skill and return its content with inline `` !`cmd` `` shell tokens expanded. |
-| `propose_skill` | `transcript`, `name?`, `description?`, `body?` | Propose a new agent-created skill distilled from a session transcript; sends a Telegram approval message. |
+| `skill_view` | `name` | Load a skill and return its content. Inline `` !`cmd` `` tokens are expanded only for skill files on disk, never for skills stored in the database. |
 | `list_agent_skills` | — | List all active agent-created skills. |
-| `curator_run` | — | Manually trigger a curator run to review agent-created skills. |
-| `curator_status` | `limit?` | Get curator run history (default `limit` 10). |
 
 ---
 
@@ -60,7 +57,7 @@ Available when Claude CLI connects via `helyx-channel` stdio MCP server. The cha
 
 These tools run in the context of a specific session and have direct database access.
 
-Almost every HTTP server tool is also available through the channel adapter — `list_sessions`, `session_info` and `set_session_name` are the exceptions, since those exist to manage sessions from outside one. A few shared tool names carry a smaller parameter set on this registry than on HTTP: `recall` here takes only `query`/`limit` (no `type`/`tags` filter), `remember` has no `source` field, and `propose_skill` takes only `name`/`transcript` (no `description`/`body`). Register definitions live in `channel/tools.ts`; check it directly before relying on a parameter this doc doesn't list.
+Almost every HTTP server tool is also available through the channel adapter — `list_sessions`, `session_info` and `set_session_name` are the exceptions, since those exist to manage sessions from outside one. A few shared tool names carry a smaller parameter set on this registry than on HTTP: `recall` here takes only `query`/`limit` (no `type`/`tags` filter), and `remember` has no `source` field. Register definitions live in `channel/tools.ts`; check it directly before relying on a parameter this doc doesn't list.
 
 Plus tools with no HTTP equivalent:
 

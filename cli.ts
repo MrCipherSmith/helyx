@@ -299,7 +299,7 @@ const PROFILES: Record<ProfileId, Profile> = {
   },
   full: {
     id: "full",
-    label: "full — dashboard on, heavy models allowed. 16 GB / 4 vCPU / 80 GB",
+    label: "full — Mini App on, heavy models allowed. 16 GB / 4 vCPU / 80 GB",
     dashboard: true,
     askDashboard: false,
     ollama: true,
@@ -416,18 +416,22 @@ async function setup() {
   let enableDashboard = profile.dashboard;
   if (profile.askDashboard) {
     console.log();
-    enableDashboard = askYesNo("Enable the web dashboard?", false, "dashboard");
+    enableDashboard = askYesNo("Enable the Telegram Mini App?", false, "dashboard");
   } else if (UNATTENDED && (flag("dashboard") !== undefined || flag("no-dashboard") !== undefined)) {
     enableDashboard = askYesNo("", profile.dashboard, "dashboard");
   }
 
-  // 3. LLM Provider
-  const providerIdx = askChoice("LLM Provider for standalone mode:", [
+  // 3. LLM provider. Optional: Claude Code sessions do not use it. Without one,
+  //    session summaries and /standalone fall back to a local Ollama.
+  //    A bare --api-key still means Anthropic, as it did when that was the default.
+  if (UNATTENDED && flag("provider") === undefined && flag("api-key") !== undefined) FLAGS.provider = "anthropic";
+  const providerIdx = askChoice("LLM provider for session summaries (optional):", [
+    "None (Claude Code sessions work without it)",
     "Anthropic (best quality, requires API key)",
     "Google AI (Gemma 4 models, free tier available)",
     "OpenRouter (many models, free & paid)",
     "Ollama (local, free)",
-  ], "provider", ["anthropic", "google", "openrouter", "ollama"]);
+  ], "provider", ["none", "anthropic", "google", "openrouter", "ollama"]);
 
   let anthropicKey = "";
   let googleAiKey = "";
@@ -436,15 +440,15 @@ async function setup() {
   let openrouterModel = "qwen/qwen3-235b-a22b:free";
   let ollamaModel = "geekom-model-1";
 
-  if (providerIdx === 0) {
+  if (providerIdx === 1) {
     anthropicKey = UNATTENDED ? requireFlag("api-key", "Anthropic API key") : ask("Anthropic API Key", "", "api-key");
-  } else if (providerIdx === 1) {
+  } else if (providerIdx === 2) {
     googleAiKey = UNATTENDED ? requireFlag("api-key", "Google AI API key") : ask("Google AI API Key", "", "api-key");
     googleAiModel = ask("Google AI Model", "gemma-4-31b-it", "model");
-  } else if (providerIdx === 2) {
+  } else if (providerIdx === 3) {
     openrouterKey = UNATTENDED ? requireFlag("api-key", "OpenRouter API key") : ask("OpenRouter API Key", "", "api-key");
     openrouterModel = ask("OpenRouter Model", "qwen/qwen3-235b-a22b:free", "model");
-  } else {
+  } else if (providerIdx === 4) {
     ollamaModel = ask("Ollama Chat Model", MODEL_PRESETS[0]!.model, "model");
   }
 
@@ -497,7 +501,7 @@ async function setup() {
           const preset = fits[presetIdx]!;
           ollamaEmbeddingModel = ask("Embedding model", "nomic-embed-text", "embedding-model");
           summarizeModel = preset.model;
-          if (providerIdx === 3) ollamaModel = preset.model;
+          if (providerIdx === 0 || providerIdx === 4) ollamaModel = preset.model;
           console.log(c.dim(`  Summarization: ${preset.model}`));
         }
       }
@@ -535,7 +539,7 @@ async function setup() {
     webhookSecret = ask("Webhook secret (random string)", crypto.randomUUID(), "webhook-secret");
   }
 
-  // 5. Voice transcription (Groq — also used for TTS normalization).
+  // 5. Voice transcription (Groq).
   //    Optional everywhere, so `minimal` takes it from a flag if given and
   //    otherwise leaves it empty; it can be added to .env at any time.
   const groqKey = profile.id === "minimal"
@@ -545,26 +549,23 @@ async function setup() {
   // 6. TTS (voice output).
   //    `minimal` has no local synthesis by definition, so it never reaches the
   //    Piper branch and never downloads a 60 MB voice it will not use.
-  const ttsProviders = ["auto", "piper", "yandex", "kokoro", "openai", "groq", "none"] as const;
+  const ttsProviders = ["auto", "piper", "yandex", "none"] as const;
   let ttsProvider: (typeof ttsProviders)[number] = profile.ttsDefault as (typeof ttsProviders)[number];
 
   if (profile.id === "minimal") {
-    // No local synthesis by definition, and no prompt: TTS is off unless a key
-    // already implies a provider, or --tts says otherwise.
-    const chosen = flag("tts");
-    if (chosen) ttsProvider = chosen as (typeof ttsProviders)[number];
-    else if (groqKey) ttsProvider = "groq";
-    else ttsProvider = "none";
+    // No local synthesis by definition, and no prompt: off unless --tts says otherwise.
+    const chosen = flag("tts") ?? "none";
+    if (!(ttsProviders as readonly string[]).includes(chosen)) {
+      fatal(`--tts: unknown value "${chosen}" (expected: ${ttsProviders.join(", ")})`);
+    }
+    ttsProvider = chosen as (typeof ttsProviders)[number];
   } else {
     console.log();
     console.log(`  ${c.bold("TTS (voice output)")}`);
     const ttsIdx = askChoice("TTS provider:", [
-      "auto (Piper → Yandex → Groq, recommended)",
+      "auto (Piper → Yandex, recommended)",
       "Piper (local, Russian, offline — free)",
       "Yandex SpeechKit (Russian, best quality)",
-      "Kokoro (local, English, offline — free)",
-      "OpenAI TTS (multilingual)",
-      "Groq Orpheus (English only)",
       "Disable TTS",
     ], "tts", [...ttsProviders]);
     // Unattended with no --tts takes the profile's default rather than the
@@ -580,9 +581,6 @@ async function setup() {
   let yandexFolderId = "";
   let yandexVoice = "alena";
   let yandexLang = "ru-RU";
-  let kokoroDtype = "q8";
-  let kokoroVoice = "af_bella";
-  let openaiApiKey = "";
   let piperModelEn = "en_US-lessac-medium.onnx";
   let piperModelRu = "";
   let downloadPiperVoices = false;
@@ -654,16 +652,6 @@ async function setup() {
     }
   }
 
-  if (ttsProvider === "kokoro") {
-    const dtypeIdx = askChoice("Kokoro precision (q8 recommended):", ["q8", "q4", "fp16", "fp32"]);
-    kokoroDtype = ["q8", "q4", "fp16", "fp32"][dtypeIdx] ?? "q8";
-    kokoroVoice = ask("Kokoro voice", "af_bella");
-  }
-
-  if (ttsProvider === "openai") {
-    openaiApiKey = ask("OpenAI API Key");
-  }
-
   // 7. Database password. In `minimal` a random one is generated rather than
   //    asked for: the database is not reachable from outside the compose
   //    network, so the value is an implementation detail, and "helyx_secret"
@@ -709,7 +697,7 @@ async function setup() {
       `TELEGRAM_WEBHOOK_SECRET=${webhookSecret}`,
     ] : []),
     "",
-    "# LLM Provider",
+    "# LLM provider (optional: session summaries and /standalone)",
     `ANTHROPIC_API_KEY=${anthropicKey}`,
     `CLAUDE_MODEL=claude-sonnet-4-20250514`,
     `MAX_TOKENS=8192`,
@@ -750,9 +738,6 @@ async function setup() {
     `YANDEX_FOLDER_ID=${yandexFolderId}`,
     `YANDEX_VOICE=${yandexVoice}`,
     `YANDEX_LANG=${yandexLang}`,
-    `KOKORO_DTYPE=${kokoroDtype}`,
-    `KOKORO_VOICE=${kokoroVoice}`,
-    `OPENAI_API_KEY=${openaiApiKey}`,
     "",
     "# Server",
     `PORT=${port}`,

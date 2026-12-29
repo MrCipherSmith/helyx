@@ -135,7 +135,7 @@ Claude Code's `settings.json` registers `channel.ts` as an MCP server named `hel
 
 **Secondary flow (tool calls):** Claude Code → reply, remember, recall, permissions, TTS, polls
 
-Tools exposed: `reply`, `remember`, `recall`, `forget`, `update_status`, `list_memories`, `search_project_context`, `scan_project_knowledge`, `react`, `edit_message`, `send_photo`, `send_poll`, `skill_view`, `propose_skill`, `list_agent_skills`, `curator_run`, `curator_status` (17 tools total).
+Tools exposed: `reply`, `remember`, `recall`, `forget`, `update_status`, `list_memories`, `search_project_context`, `scan_project_knowledge`, `react`, `edit_message`, `send_photo`, `send_poll`, `skill_view`, `list_agent_skills` (14 tools total).
 
 Permission gating runs exclusively on this transport: when Claude Code is about to perform a destructive operation, it emits a `notifications/claude/channel/permission_request` notification. `PermissionHandler` intercepts it, checks auto-approve patterns, and if no match, sends an interactive Telegram message with `✅ Yes / ✅ Always / ❌ No` buttons and polls `permission_requests` at 500 ms until the user responds.
 
@@ -147,7 +147,7 @@ Claude Code's `settings.json` also registers `http://localhost:3847/mcp` as an M
 
 **Primary flow (outbound):** Claude Code tool calls → bot/DB/Telegram
 
-Tools exposed: `remember`, `recall`, `forget`, `list_memories`, `reply`, `react`, `edit_message`, `send_photo`, `list_sessions`, `session_info`, `set_session_name`, `scan_project_knowledge`, `search_project_context`, `skill_view`, `propose_skill`, `list_agent_skills`, `curator_run`, `curator_status` (18 tools total).
+Tools exposed: `remember`, `recall`, `forget`, `list_memories`, `reply`, `react`, `edit_message`, `send_photo`, `list_sessions`, `session_info`, `set_session_name`, `scan_project_knowledge`, `search_project_context`, `skill_view`, `list_agent_skills` (15 tools total).
 
 The key session-linking tool is `set_session_name`, which Claude Code calls at startup. The `SessionManager.adoptOrRename()` method finds the `channel.ts` session for the same `project_path` and links both MCP transports to the same DB session record, so tool calls from either transport share the same session context and memory.
 
@@ -274,9 +274,9 @@ A second queue table, `admin_commands`, extends the same pattern to cover host-s
 3.  Convert markdown → Telegram HTML; chunk at 4096 chars if needed.
 
 4.  [Optional] TTS pipeline:
-    └── normalizeForSpeech(): strip markdown + LLM rewrite.
+    └── normalizeForSpeech(): strip markdown; LLM rewrite only with TTS_LLM_NORMALIZE=true.
     └── detectRussian(): select language.
-    └── synthesize(): Piper / Yandex / Kokoro / Groq / OpenAI.
+    └── synthesize(): Piper / Yandex (Kokoro, Groq, OpenAI only when named).
     └── sendTelegramVoice() — OGG audio file.
 
 5.  sendTelegramMessage() → Telegram API.
@@ -363,7 +363,7 @@ The Telegram Login Widget verification follows the official Telegram spec: the s
 - **Request logs**: stored in `request_logs` table (session_id, level, stage, message); rotated after 7 days by the cleanup job.
 - **LLM telemetry**: `api_request_stats` (provider, model, tokens, cost, duration per call); rotated after 30 days.
 - **Voice telemetry**: `transcription_stats` (provider, audio duration, cost, status).
-- **Aux LLM cost tracking**: `aux_llm_invocations` (skill curator/distiller invocations).
+- **Aux LLM cost tracking**: `aux_llm_invocations`.
 - **Supervisor incidents**: `supervisor_incidents` table with optional Ollama LLM diagnosis.
 
 ### Configuration
@@ -405,5 +405,4 @@ The Telegram Login Widget verification follows the official Telegram spec: the s
 | **LLM-driven memory reconciliation** | `rememberSmart`: embed → cosine search → LLM (ADD/UPDATE/DELETE/NOOP) | Prevents semantic duplicates without exact-string matching; uses Haiku for cost efficiency on internal ops. |
 | **Forum topic routing** | One Telegram forum topic per project | Enables parallel multi-project operation with natural context grouping; eliminates session confusion when the user works on multiple codebases simultaneously. |
 | **Response guard timer** | 5-minute fallback if `reply` is never called | Prevents indefinite user wait when Claude Code gets stuck or crashes without completing a turn. |
-| **Auxiliary LLM separation** | `utils/aux-llm-client.ts` (DeepSeek/Ollama/OpenRouter) for internal ops | Keeps skill curation, distillation, and summarization costs separate from user-facing Claude Code session costs; allows cheaper models for high-frequency internal tasks. |
-| **Skills approval gate** | Agent proposes → human approves → curator manages weekly | Prevents unsupervised skill accumulation; maintains quality; requires on-disk SKILL.md files because Claude Code's native skill loading reads from the filesystem. |
+| **Auxiliary LLM separation** | `utils/aux-llm-client.ts` (DeepSeek/Ollama/OpenRouter) for internal ops | Keeps voice recap costs separate from user-facing Claude Code session costs; allows cheaper models for high-frequency internal tasks. |

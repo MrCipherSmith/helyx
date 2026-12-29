@@ -16,8 +16,7 @@ export type CallbackRoute =
   | "permission"
   | "question"
   | "switch"
-  | "skill-approval"
-  | "curator-approval"
+  | "retired"
   | "tool"
   | "set-model"
   | "remote-control"
@@ -48,12 +47,14 @@ export const CALLBACK_ROUTES: readonly (readonly [prefix: string, route: Callbac
   ["perm:", "permission"],
   ["ask:", "question"],
   ["switch:", "switch"],
-  // Shadowed by "skill:" below — these must stay above it.
-  ["skill:save:", "skill-approval"],
-  ["skill:reject:", "skill-approval"],
-  ["skill:editname:", "skill-approval"],
-  ["cur:approve:", "curator-approval"],
-  ["cur:skip:", "curator-approval"],
+  // Buttons of the removed skill approval and curator messages, which stay in
+  // the chat. Shadowed by "skill:" below: without these an old [Save] would
+  // launch a skill called "save:12".
+  ["skill:save:", "retired"],
+  ["skill:reject:", "retired"],
+  ["skill:editname:", "retired"],
+  ["cur:approve:", "retired"],
+  ["cur:skip:", "retired"],
   ["skill:", "tool"],
   ["cmd:", "tool"],
   ["set_model:", "set-model"],

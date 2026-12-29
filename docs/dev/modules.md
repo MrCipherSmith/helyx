@@ -125,14 +125,14 @@ For media/voice changes, edit `bot/media.ts` and restart the host `channel.ts` s
 | `channel/status.ts` | `StatusManager` — live Telegram status messages; spinner; response guard |
 | `channel/permissions.ts` | `PermissionHandler` — intercepts Claude's permission notifications; polls DB for user answer |
 | `channel/poller.ts` | `MessageQueuePoller` — LISTEN/NOTIFY + fallback polling; delivers messages to Claude Code |
-| `channel/tools.ts` | `registerTools()` — all 17 MCP tool handlers (reply, remember, recall, send_poll, propose_skill, …) |
+| `channel/tools.ts` | `registerTools()` — all 14 MCP tool handlers (reply, remember, recall, send_poll, skill_view, …) |
 | `channel/skill-evaluator.ts` | `SkillEvaluator` — scores messages against `goodai-base/rules.json`; injects skill hints |
 | `channel/recovery.ts` | Startup recovery: stale status messages, stale voice messages, pending replies |
 | `channel/telegram.ts` | Leaf HTTP layer for Telegram API (sendMessage, editMessage, setReaction, sendPoll) |
 
 ### Public API / Exports
 
-No external consumers import from `channel/` — it is a self-contained process. The MCP tool surface (17 tools) is what Claude Code sees.
+No external consumers import from `channel/` — it is a self-contained process. The MCP tool surface (14 tools) is what Claude Code sees.
 
 ### Configuration
 
@@ -158,7 +158,7 @@ To add a new MCP tool: add the handler inside `channel/tools.ts` → `registerTo
 - `memory/db.ts` — SQL client; `memory/long-term.ts`, `memory/embeddings.ts`
 - `utils/tts.ts` — voice synthesis
 - `utils/skill-evaluator.ts` (via internal `skill-evaluator.ts`)
-- `utils/skill-handlers.ts`, `utils/skill-distiller.ts`, `utils/curator.ts`
+- `utils/skill-handlers.ts`
 - `sessions/` — indirectly via DB tables (`sessions`, `message_queue`, `permission_requests`)
 
 ---
@@ -174,7 +174,7 @@ To add a new MCP tool: add the handler inside `channel/tools.ts` → `registerTo
 | File | Responsibility |
 |---|---|
 | `mcp/server.ts` | HTTP server factory; routing: `/mcp`, `/api/*`, static files, optional webhook |
-| `mcp/tools.ts` | Tool schema definitions (JSON Schema) + `executeTool()` dispatch for all 18 MCP tools |
+| `mcp/tools.ts` | Tool schema definitions (JSON Schema) + `executeTool()` dispatch for all 15 MCP tools |
 | `mcp/bridge.ts` | In-process registry: MCP transport UUID → McpServer; push-notification sender |
 | `mcp/dashboard-api.ts` | All REST route handlers; static file serving with cache headers and path-traversal protection |
 | `mcp/notification-broadcaster.ts` | SSE client registry; `broadcast(event, data)` to all connected dashboard tabs |
@@ -209,7 +209,7 @@ The MCP server starts as part of `bun main.ts` (Docker). For isolated testing, t
 - `sessions/router.ts` — `routeMessage()`
 - `memory/long-term.ts`, `memory/db.ts` — persistence
 - `services/` — all service facades
-- `utils/skill-handlers.ts`, `utils/skill-distiller.ts`, `utils/curator.ts`
+- `utils/skill-handlers.ts`
 - `bot/` — `bot` instance passed in for Telegram sends and webhook
 
 ---
@@ -423,7 +423,7 @@ A run is scoped by `(session_id, chat_id, project_path, artifact_type)` and stay
 
 ## utils
 
-**Purpose.** Cross-cutting utility library: TTS synthesis, ASR transcription, aux LLM client, Skills Toolkit runtime (distiller, curator, approval, preprocessor, handlers), API/transcription stats, tmux/output monitoring, and shared helpers.
+**Purpose.** Cross-cutting utility library: TTS synthesis, ASR transcription, aux LLM client, skill loading (preprocessor, handlers), API/transcription stats, tmux/output monitoring, and shared helpers.
 
 **Entry point.** No single entry point — individual files are imported by consumers.
 
@@ -435,9 +435,6 @@ A run is scoped by `(session_id, chat_id, project_path, artifact_type)` and stay
 | `utils/transcribe.ts` | Voice→text: Groq Whisper (primary) + local Whisper fallback; `transcribe()` |
 | `utils/aux-llm-client.ts` | Multi-provider aux LLM (DeepSeek/Ollama/OpenRouter); `callAuxLlm()`; cost tracking |
 | `utils/stats.ts` | `recordApiRequest()`, `recordTranscription()`, `appendLog()`, `getApiStats()` |
-| `utils/curator.ts` | Skills lifecycle manager — weekly auto-pin/archive/consolidate; `runCurator()` |
-| `utils/skill-distiller.ts` | Transcript → SKILL.md via aux LLM; `distillSkill()`; `approveSkill()`, `rejectSkill()` |
-| `utils/skill-approval.ts` | Telegram approval messages for proposed skills and curator actions |
 | `utils/skill-handlers.ts` | `handleSkillView()` — DB-first then filesystem lookup; inline shell expansion; disk materialization |
 | `utils/skill-preprocessor.ts` | `` !`cmd` `` inline shell expansion with restricted env; `expandInlineShell()` |
 | `utils/tools-reader.ts` | `readSkills()`, `readCommands()`, `readHooks()` from host Claude config dir |
@@ -495,8 +492,6 @@ All exports are named exports from individual files. Major entry points:
 - `synthesize(text)` → `{ buf, fmt } | null` — TTS
 - `transcribe(audioBuffer, fileName, mimeType)` → `string | null` — ASR
 - `callAuxLlm(systemPrompt, userPrompt, purpose)` → `AuxLlmResponse | AuxLlmError`
-- `runCurator()` → `CuratorRun`
-- `distillSkill(sessionId, chatId, transcript)` → proposed skill
 - `handleSkillView(name, ctx)` → JSON string with skill content
 - `expandInlineShell(body, cwd?)` → `ExpandResult`
 - `recordApiRequest(stat)`, `recordTranscription(stat)`, `getApiStats()`
@@ -513,9 +508,6 @@ All exports are named exports from individual files. Major entry points:
 | `HELYX_AUX_LLM_PROVIDER` | aux-llm-client.ts | `deepseek`/`ollama`/`openrouter` |
 | `HELYX_AUX_LLM_MODEL` | aux-llm-client.ts | Override aux LLM model |
 | `DEEPSEEK_API_KEY` / `OPENROUTER_API_KEY` | aux-llm-client.ts | Provider credentials |
-| `HELYX_CURATOR_ARCHIVE_DAYS` | curator.ts | Auto-archive threshold (default 90) |
-| `HELYX_CURATOR_PIN_USE_COUNT` | curator.ts | Auto-pin threshold (default 10) |
-| `HELYX_CURATOR_PAUSED` | curator.ts | Emergency pause flag |
 | `HELYX_SHELL_TIMEOUT_MS` | skill-preprocessor.ts | Shell token timeout (default 5000ms) |
 | `HELYX_SHELL_OUTPUT_CAP` | skill-preprocessor.ts | Shell output cap (default 4096 bytes) |
 | `CLAUDE_SKILLS_DIR` | skill-handlers.ts | Skills directory override |
@@ -523,9 +515,9 @@ All exports are named exports from individual files. Major entry points:
 
 ### How to Develop
 
-TTS changes: edit `utils/tts.ts` and restart the host `channel.ts` (not Docker). Kokoro ONNX model is lazy-loaded on first use. Aux LLM client changes only affect Docker-side (curator, distiller). Skills Toolkit: distiller and curator prompts are in `prompts/` — edit those for behavior tuning.
+TTS changes: edit `utils/tts.ts` and restart the host `channel.ts` (not Docker).
 
-Unit tests: `bun test tests/unit/tts.test.ts`, `bun test tests/unit/skill-distiller.test.ts`, etc.
+Unit tests: `bun test tests/unit/tts.test.ts`, etc.
 
 ### Dependencies on Other Modules
 
@@ -545,7 +537,7 @@ Unit tests: `bun test tests/unit/tts.test.ts`, `bun test tests/unit/skill-distil
 
 | File | Responsibility |
 |---|---|
-| `scripts/admin-daemon.ts` | Main host daemon: drains `admin_commands` table every 2s; starts supervisor + tmux-watchdog; runs curator cron; writes process-health heartbeats |
+| `scripts/admin-daemon.ts` | Main host daemon: drains `admin_commands` table every 2s; starts supervisor + tmux-watchdog; writes process-health heartbeats |
 | `scripts/supervisor.ts` | `startSupervisor()` — 5 monitoring loops: session heartbeat, stuck queue, voice cleanup, status broadcast, idle auto-compact |
 | `scripts/tmux-watchdog.ts` | `startTmuxWatchdog()` — polls tmux panes every 5s; detects dev-channel prompt, permission prompts, stalls, open editors, credential prompts, crashes |
 | `scripts/run-cli.sh` | Auto-restart wrapper for Claude Code CLI; handles `.env` layering, tmux auto-confirm, log capture |
@@ -580,7 +572,6 @@ Unit tests: `bun test tests/unit/tts.test.ts`, `bun test tests/unit/skill-distil
 | `SUPERVISOR_CHAT_ID` | — | Alert destination |
 | `SUPERVISOR_TOPIC_ID` | `0` | Alert topic |
 | `IDLE_COMPACT_MIN` | `60` | Minutes before idle auto-compact |
-| `HELYX_CURATOR_CRON` | Sundays 03:00 UTC | Cron expression for curator runs |
 
 ### How to Develop
 
@@ -596,7 +587,6 @@ The `cleanup/` sub-module runs as a separate concern:
 
 - `memory/db.ts` — SQL client
 - `memory/summarizer.ts` — idle auto-compact, `extractFactsFromTranscript`
-- `utils/curator.ts` — curator cron scheduling
 - `sessions/manager.ts` — session state transitions and cleanup
 
 ---
@@ -606,7 +596,7 @@ The `cleanup/` sub-module runs as a separate concern:
 **Purpose.** Browser-based admin control panel. Two independent Vite/React SPAs served as static assets by the MCP HTTP server. The main dashboard provides session monitoring, memory management, project configuration, permission approvals, and git browsing. The webapp is a Telegram Mini App for mobile access.
 
 **Entry points.**
-- Main dashboard: `dashboard/src/main.tsx` → served at `/`
+- Main dashboard: `dashboard/src/main.tsx` → served at `/` with `ENABLE_DESKTOP_DASHBOARD=true`
 - Webapp (Mini App): `dashboard/webapp/src/main.tsx` → served at `/webapp/`
 
 ### Key Files

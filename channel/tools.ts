@@ -15,10 +15,7 @@ import { asRecapQuote, shouldSummarize, summarizeForSpeech, RECAP_PREFIX } from 
 import { channelLogger } from "../logger.ts";
 import { REPLY_TOOL_DESCRIPTION } from "./reply-rule.ts";
 import { scanProjectKnowledge } from "../memory/project-scanner.ts";
-import { handleSkillView } from "../utils/skill-handlers.ts";
-import { distillSkill, listAgentSkills, validateSkillInput } from "../utils/skill-distiller.ts";
-import { sendSkillApprovalMessage } from "../utils/skill-approval.ts";
-import { runCurator, getCuratorRuns } from "../utils/curator.ts";
+import { handleSkillView, listAgentSkills } from "../utils/skill-handlers.ts";
 import { validateReplyGate } from "../orchestrator/gate.ts";
 import type { DeliveryProof } from "./delivery-proof.ts";
 import { containsPath } from "../utils/request-guards.ts";
@@ -301,7 +298,7 @@ const TOOL_DEFINITIONS = [
       },
       {
         name: "skill_view",
-        description: "Load a skill and return its content with inline shell tokens expanded. Use this when you need to read a skill file that contains dynamic context via !`cmd` syntax.",
+        description: "Load a skill and return its content. Inline !`cmd` shell tokens are expanded for skill files on disk; in agent-created skills stored in the database they are returned as plain text and never run.",
         inputSchema: {
           type: "object",
           properties: {
@@ -311,34 +308,9 @@ const TOOL_DEFINITIONS = [
         },
       },
       {
-        name: "propose_skill",
-        description: "Propose a new agent-created skill from session transcript",
-        inputSchema: {
-          type: "object",
-          properties: {
-            name: { type: "string", description: "Suggested skill name (kebab-case)" },
-            transcript: { type: "string", description: "Session transcript for distillation" },
-          },
-          required: ["transcript"],
-        },
-      },
-      {
         name: "list_agent_skills",
         description: "List all active agent-created skills",
         inputSchema: { type: "object", properties: {} },
-      },
-      {
-        name: "curator_run",
-        description: "Manually trigger a curator run",
-        inputSchema: { type: "object", properties: {} },
-      },
-      {
-        name: "curator_status",
-        description: "Get curator run history",
-        inputSchema: {
-          type: "object",
-          properties: { limit: { type: "number", description: "Number of runs (default 10)" } },
-        },
       },
 ];
 
@@ -981,86 +953,10 @@ async function handleSkillTool(
         return text(await handleSkillView(args!.name, { sql: ctx.sql }));
       }
 
-      case "propose_skill": {
-        const sessionId = ctx.sessionId() ?? 0;
-        const chatId = String(args!.chat_id ?? "cli");
-        const transcript = String(args!.transcript ?? "");
-        const topicId = ctx.forumTopicId?.() ?? undefined;
-
-        const explicitName = args!.name ? String(args!.name) : "";
-        const explicitDesc = args!.description ? String(args!.description) : "";
-        const explicitBody = args!.body ? String(args!.body) : "";
-
-        if (explicitName && explicitDesc && explicitBody) {
-          const validation = validateSkillInput(explicitName, explicitDesc, explicitBody);
-          if (!validation.valid) {
-            return text(JSON.stringify({ success: false, errors: validation.errors.map((e) => e.message) }));
-          }
-          try {
-            const [row] = await ctx.sql`INSERT INTO agent_created_skills (name, description, body, status, source_session_id, source_chat_id) VALUES (${explicitName}, ${explicitDesc}, ${explicitBody}, 'proposed', ${sessionId}, ${chatId}) RETURNING id`;
-            const warnings = validation.warnings.map((w) => w.message);
-            await sendSkillApprovalMessage({
-              skillId: row.id,
-              name: explicitName,
-              description: explicitDesc,
-              body: explicitBody,
-              warnings,
-              chatId,
-              topicId: topicId ?? undefined,
-            });
-            return text(JSON.stringify({ success: true, skill_id: row.id, name: explicitName, warnings }));
-          } catch (err) {
-            return text(JSON.stringify({ success: false, errors: [err instanceof Error ? err.message : String(err)] }));
-          }
-        }
-
-        if (!transcript) return text("transcript is required");
-        const result = await distillSkill(sessionId, chatId, transcript);
-        if (result.success && result.skillId !== undefined) {
-          await sendSkillApprovalMessage({
-            skillId: result.skillId,
-            name: result.name!,
-            description: result.description!,
-            body: result.body!,
-            warnings: result.warnings,
-            chatId,
-            topicId: topicId ?? undefined,
-          });
-        }
-        return text(JSON.stringify(result));
-      }
-
       case "list_agent_skills": {
-        const rows = await listAgentSkills();
+        const rows = await listAgentSkills(ctx.sql);
         const formatted = rows.map((r) => `${r.name}: ${r.description} (${r.status})`).join("\n");
         return text(formatted || "No active skills");
-      }
-  }
-  return null;
-}
-
-/** Curator runs and their history. Needs nothing from the session. */
-async function handleCuratorTool(
-  name: string,
-  args: Record<string, unknown> | undefined,
-): Promise<ToolResult | null> {
-  switch (name) {
-      case "curator_run": {
-        const result = await runCurator();
-        return text(JSON.stringify({
-          status: result.status,
-          summary: result.summary,
-          skillsExamined: result.skillsExamined,
-          skillsPinned: result.skillsPinned,
-          skillsArchived: result.skillsArchived,
-        }));
-      }
-
-      case "curator_status": {
-        const limit = Number(args!.limit ?? 10);
-        const rows = await getCuratorRuns(limit);
-        const formatted = rows.map((r) => `#${r.id} [${r.status}] ${r.started_at}: ${r.skills_examined} examined, ${r.skills_pinned} pinned, ${r.skills_archived} archived`).join("\n");
-        return text(formatted || "No curator runs");
       }
   }
   return null;
@@ -1086,7 +982,6 @@ export function registerTools(
       (await handleTelegramTool(name, args, deps)) ??
       (await handleMemoryTool(name, args, deps)) ??
       (await handleSkillTool(name, args, deps)) ??
-      (await handleCuratorTool(name, args)) ??
       text(`Unknown tool: ${name}`)
     );
   });

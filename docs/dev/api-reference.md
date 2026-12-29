@@ -226,39 +226,15 @@ Send one or more Telegram polls to the user for multi-choice clarification. Crea
 
 ### `skill_view`
 
-Load a skill file from `goodai-base/skills/` and return its content with inline shell token expansion (`!`cmd`` syntax resolved at runtime).
+Load a skill file from `goodai-base/skills/` and return its content. Inline shell tokens are expanded only for skill files on disk, never for skills stored in the database.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | Yes | Skill name in kebab-case, e.g. `"git-state"` |
 
-### `propose_skill`
-
-Distill a session transcript into a new `SKILL.md` and send an approval message to Telegram. Creates an `agent_created_skills` row with `proposed` status.
-
-| Parameter | Type | Required | Description |
-|---|---|---|---|
-| `transcript` | string | Yes | Session transcript for distillation |
-| `name` | string | No | Suggested skill name (kebab-case) |
-| `description` | string | No | One-line description starting with "Use when" |
-| `body` | string | No | Explicit SKILL.md body (skips distillation if provided) |
-| `chat_id` | string | No | Telegram chat ID for the approval message |
-
 ### `list_agent_skills`
 
 List all active agent-created skills. No parameters.
-
-### `curator_run`
-
-Manually trigger the skill curator, which reviews and pins or archives agent-created skills. No parameters.
-
-### `curator_status`
-
-Get recent curator run history.
-
-| Parameter | Type | Required | Description |
-|---|---|---|---|
-| `limit` | number | No | Number of runs to return (default: 10) |
 
 ---
 
@@ -266,14 +242,14 @@ Get recent curator run history.
 
 The HTTP MCP server (`mcp/`) runs **inside the Docker container** on port 3847. Claude Code connects to it over `POST /mcp` (StreamableHTTP transport). Access requires a direct connection from loopback or a Docker bridge network (`172.16.0.0/12`) and the installation's token in the `x-helyx-hook-token` header; requests that arrive through a proxy or tunnel are refused. `helyx mcp-register` sets the header up.
 
-The HTTP server exposes **18 tools**. 15 are shared with the stdio adapter; the HTTP server adds `list_sessions`, `session_info`, and `set_session_name`, while the stdio adapter has `update_status` and `send_poll` instead. Schemas for the shared tools have additional parameters available here. Key differences:
+The HTTP server exposes **15 tools**. 12 are shared with the stdio adapter; the HTTP server adds `list_sessions`, `session_info`, and `set_session_name`, while the stdio adapter has `update_status` and `send_poll` instead. Schemas for the shared tools have additional parameters available here. Key differences:
 
 - `remember` accepts a `source` parameter (`telegram`, `cli`, or `api`).
 - `recall` accepts `type` and `tags` filters (not just `query` + `limit`).
 - `list_memories` accepts an `offset` parameter for pagination.
 - `reply`, `react`, and `edit_message` accept an optional `parse_mode` field (`Markdown`, `MarkdownV2`, or `HTML`).
 - `set_session_name` accepts `project_path` to set the working directory.
-- `search_project_context` and `propose_skill` accept the same extended parameters as the channel adapter.
+- `search_project_context` accepts the same extended parameters as the channel adapter.
 
 ### Tool Schemas (HTTP server)
 
@@ -383,29 +359,9 @@ Call this at the start of a session to associate a human-readable name and proje
 |---|---|---|---|
 | `name` | string | Yes | Skill name in kebab-case |
 
-#### `propose_skill`
-
-| Parameter | Type | Required | Description |
-|---|---|---|---|
-| `transcript` | string | Yes | Session transcript for distillation |
-| `name` | string | No | Suggested skill name (kebab-case) |
-| `description` | string | No | One-line description |
-| `body` | string | No | Explicit SKILL.md body |
-| `chat_id` | string | No | Telegram chat ID for approval |
-
 #### `list_agent_skills`
 
 No parameters.
-
-#### `curator_run`
-
-No parameters.
-
-#### `curator_status`
-
-| Parameter | Type | Required | Description |
-|---|---|---|---|
-| `limit` | number | No | Number of runs to return (default: 10) |
 
 ---
 

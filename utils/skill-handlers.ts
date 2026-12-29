@@ -2,19 +2,16 @@
 // `mcp/tools.ts` (Claude Code subprocess MCP) and `channel/tools.ts`
 // (host-side dispatch).
 //
-// Phase A: filesystem-backed skill loading + inline shell expansion.
-// Phase C extension: agent_created_skills lookup + FR-C-6 lazy on-disk
-// write + FR-C-7 use_count increment.
+// Two sources: SKILL.md files on disk, whose inline shell is expanded, and
+// skills already saved in agent_created_skills, which are returned verbatim.
+// Creating and curating the latter has been removed; the rows are kept.
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { isValidSkillName } from "./skill-format.ts";
 import {
   expandInlineShell,
   hasInlineShellTokens,
   parseFrontmatter,
 } from "./skill-preprocessor.ts";
-
-const AGENT_DIR_SUBPATH = "agent-created";
 
 export interface SkillSqlContext {
   // Tagged-template SQL function (postgres.js).
@@ -23,32 +20,6 @@ export interface SkillSqlContext {
 
 export function getSkillsDir(): string {
   return process.env.CLAUDE_SKILLS_DIR ?? `${process.env.HOME}/.claude/skills`;
-}
-
-// FR-C-6: atomic write of agent-created SKILL.md so Claude Code's native
-// loader can also find it. tempFile + rename is the atomicity guarantee.
-async function ensureAgentSkillFile(
-  skillsDir: string,
-  name: string,
-  body: string,
-): Promise<void> {
-  const dir = `${skillsDir}/${AGENT_DIR_SUBPATH}/${name}`;
-  const finalPath = `${dir}/SKILL.md`;
-
-  try {
-    // Compare actual content, not just byte length — a same-length edit
-    // (typo fix, word swap) must still be written, or the on-disk copy the
-    // native loader reads goes silently stale.
-    const existing = await readFile(finalPath, "utf8");
-    if (existing === body) return;
-  } catch {
-    // ENOENT — fall through to create.
-  }
-
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const tmpPath = `${finalPath}.tmp.${process.pid}.${Date.now()}`;
-  await writeFile(tmpPath, body, { encoding: "utf8", mode: 0o600 });
-  await rename(tmpPath, finalPath);
 }
 
 export async function handleSkillView(
@@ -91,33 +62,14 @@ export async function handleSkillView(
       console.warn("[skill_view] use_count update failed:", err);
     }
 
-    // FR-C-6: lazy on-disk materialization for native Claude Code loading.
-    try {
-      await ensureAgentSkillFile(skillsDir, row.name, row.body);
-    } catch (err) {
-      console.warn("[skill_view] disk write failed:", err);
-    }
-
-    const expanded = await expandInlineShell(row.body);
-    const durationMs = Date.now() - startTime;
-
-    // FR-A-10 (aligned with PRD acceptance): log only when shell tokens were
-    // actually expanded or errored.
-    if (expanded.shellCount > 0 || expanded.errorsCount > 0) {
-      ctx.sql`
-        INSERT INTO skill_preprocess_log
-          (skill_name, duration_ms, shell_count, errors_count, first_error)
-        VALUES
-          (${skillName}, ${durationMs}, ${expanded.shellCount}, ${expanded.errorsCount}, ${expanded.firstError ?? null})
-      `.catch((err: unknown) =>
-        console.warn("[skill_view] preprocess log failed:", err),
-      );
-    }
-
+    // The body is returned as stored: inline shell tokens are never run and the
+    // body is never written to the skills directory, where Claude Code's own
+    // loader could run them. An agent wrote this text, so loading it must not
+    // execute anything. Only skill files the operator put on disk are expanded.
     return JSON.stringify({
       name: row.name,
       description: row.description,
-      body: expanded.body,
+      body: row.body,
       frontmatter: {},
     });
   }
@@ -161,4 +113,16 @@ export async function handleSkillView(
     body: expanded.body,
     frontmatter,
   });
+}
+
+/** Active skills left in the database from when agents could propose them. */
+export async function listAgentSkills(sql: SkillSqlContext["sql"]): Promise<
+  Array<{ name: string; description: string; status: string }>
+> {
+  return sql`
+    SELECT name, description, status
+    FROM agent_created_skills
+    WHERE status = 'active'
+    ORDER BY last_used_at DESC
+  `;
 }

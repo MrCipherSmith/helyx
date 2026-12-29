@@ -22,7 +22,8 @@ import { resetBoundaryPolicyCache } from "../../utils/external-boundary-scan.ts"
 const realFetch = globalThis.fetch;
 const realSpawn = Bun.spawn;
 const realWhich = Bun.which;
-const settings = CONFIG as { TTS_PROVIDER: string; OPENROUTER_API_KEY: string; EXTERNAL_BOUNDARY_SCAN_ENABLED: boolean };
+const settings = CONFIG as { TTS_PROVIDER: string; OPENROUTER_API_KEY: string; EXTERNAL_BOUNDARY_SCAN_ENABLED: boolean; TTS_LLM_NORMALIZE: boolean };
+const realNormalize = (CONFIG as { TTS_LLM_NORMALIZE: boolean }).TTS_LLM_NORMALIZE;
 const realScan = settings.EXTERNAL_BOUNDARY_SCAN_ENABLED;
 const realProvider = settings.TTS_PROVIDER;
 const realOpenRouterKey = settings.OPENROUTER_API_KEY;
@@ -99,6 +100,7 @@ afterEach(() => {
   (Bun as { spawn: unknown }).spawn = realSpawn;
   (Bun as { which: unknown }).which = realWhich;
   settings.TTS_PROVIDER = realProvider;
+  settings.TTS_LLM_NORMALIZE = realNormalize;
   settings.EXTERNAL_BOUNDARY_SCAN_ENABLED = realScan;
   resetBoundaryPolicyCache();
   settings.OPENROUTER_API_KEY = realOpenRouterKey;
@@ -107,6 +109,7 @@ afterEach(() => {
 describe("the TTS normalizer's two reasoning-model providers", () => {
   test("the Groq call no longer names the retired model", async () => {
     settings.TTS_PROVIDER = "auto";
+    settings.TTS_LLM_NORMALIZE = true;
     const captured = install();
 
     await synthesize(RUSSIAN);
@@ -117,6 +120,7 @@ describe("the TTS normalizer's two reasoning-model providers", () => {
 
   test("the OpenRouter-shaped fallback also sets reasoning_effort: none", async () => {
     settings.TTS_PROVIDER = "auto";
+    settings.TTS_LLM_NORMALIZE = true;
     // tests/preload.ts zeroes this for determinism elsewhere; this test is
     // specifically about the path it gates.
     settings.OPENROUTER_API_KEY = "test-openrouter-key";

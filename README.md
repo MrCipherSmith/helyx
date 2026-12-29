@@ -95,13 +95,6 @@ No `/switch` ever needed. The topic IS the project.
 
 If you don't run `/forum_setup`, the bot works exactly as before — private DM, `/switch` routing, everything unchanged. Forum mode is **additive**.
 
-### Dashboard
-
-![Overview](examples/screenshots/overview.jpg)
-![Stats](examples/screenshots/stats.jpg)
-
-See all dashboard pages: [Overview, Sessions, Stats, Logs, Memory](examples/dashboard.md)
-
 ## Why MCP?
 
 This bot is a full **[Model Context Protocol](https://modelcontextprotocol.io) server**. Claude Code CLI connects to it via MCP — the same protocol used by VS Code, Cursor, and other AI tools.
@@ -124,9 +117,9 @@ This bot is a full **[Model Context Protocol](https://modelcontextprotocol.io) s
 - **Auto-Named Sessions** — CLI sessions automatically named after the project directory, with source labels (tmux/cli)
 
 ### AI & Media
-- **Standalone Mode** — bot responds directly via LLM API (Anthropic / Google AI / OpenRouter / Ollama) with automatic retry on 429/5xx
+- **Standalone Mode** (optional, `/standalone`) — bot responds directly via LLM API (Anthropic / Google AI / OpenRouter / Ollama) with automatic retry on 429/5xx
 - **Codex Code Review** — OpenAI Codex CLI integration for AI-powered code review; authenticate headlessly via `/codex_setup` (device flow, no terminal needed); trigger via `/codex_review` or natural language ("review my code"); falls back to Claude's native review on quota/auth errors; model configurable via `CODEX_MODEL` env var
-- **Voice Messages** — transcription via Groq whisper-large-v3 with local Whisper as offline fallback; voice replies via Yandex SpeechKit → Piper (local) → Kokoro-82M (local) → Groq
+- **Voice Messages** — transcription via Groq whisper-large-v3 with local Whisper as offline fallback; voice replies via Piper (local) → Yandex SpeechKit
 - **Interactive Polls** — Claude can ask clarifying questions as native Telegram polls (`send_poll` MCP tool); you tap answers, press **Submit ✅**, and results flow back automatically as a user message; supports forum topic routing, 24h expiry, and vote retraction
 - **Image Analysis** — photos analyzed by Claude in CLI sessions; standalone mode with Anthropic API
 - **File Forwarding** — photos, documents, and videos forwarded to Claude via MCP with base64 (≤5 MB images) or file path; if sent without caption, bot asks what to do before forwarding
@@ -134,9 +127,8 @@ This bot is a full **[Model Context Protocol](https://modelcontextprotocol.io) s
 
 ### Skills Toolkit
 - **Inline Shell Expansion** — SKILL.md bodies can embed `` !`cmd` `` tokens that resolve to shell output at load time, eliminating one tool-call round-trip per dynamic dependency. Sandboxed: explicit env allowlist (no `process.env` inheritance — `` !`echo $DEEPSEEK_API_KEY` `` cannot leak secrets), 5 s timeout with SIGTERM → 500 ms grace → SIGKILL fallback, 4096-char output cap, concurrent pipe drain. Demo: `skills/git-state/SKILL.md`.
-- **Autonomous Skill Creator** — after a multi-step success, the agent can distill the workflow into a reusable SKILL.md via aux-LLM (DeepSeek default; Ollama / OpenRouter fallback). The proposed skill arrives in Telegram with a `[Save] / [Reject] / [Edit name…]` keyboard; on approval it's persisted to `agent_created_skills` in postgres and atomically materialized to `~/.claude/skills/agent-created/<name>/SKILL.md` for Claude Code's native loader.
-- **Skill Curator** — weekly cron (Sundays 03:00 UTC, configurable) reviews `agent_created_skills`: auto-pins frequently-used (use_count > 10, last 14 days), auto-archives stale (>90 days idle), queues consolidate/patch proposals for human approval (`[Approve] / [Skip]`, 24 h expiry). Aux-LLM is fully isolated — Anthropic prompt cache for the main session is never touched. Cost is logged per run in `aux_llm_invocations`.
-- **Observability** — every preprocessor invocation, distillation, and curator run is logged to postgres (`skill_preprocess_log`, `aux_llm_invocations`, `curator_runs`, `curator_pending_actions`).
+- **Skills saved earlier** — skills approved when agents could propose them stay readable through `skill_view` and `list_agent_skills`. Their inline shell is never run. Proposing and curating skills has been removed.
+- **Observability** — every inline shell expansion is logged to postgres (`skill_preprocess_log`).
 
 ### Session Lifecycle
 - **Persistent Projects** — `projects` table as single source of truth; added via `/project_add` (bot) or `helyx add` (CLI) — both write to the same DB; `helyx up` reads from DB directly
@@ -160,7 +152,7 @@ This bot is a full **[Model Context Protocol](https://modelcontextprotocol.io) s
 - **Permission Forwarding** — CLI permission requests as inline buttons (Allow / Always / Deny), with input preview (file path + syntax-highlighted diff), synced with terminal; in forum mode, buttons appear in the project topic
 - **Auto-Approve Permissions** — configure allowed tools in `settings.local.json` (`permissions.allow` patterns like `"Edit(*)"`, `"Bash(*)"`) to skip Telegram approval for trusted operations
 - **Statistics & Logging** — `/stats` for API usage and tokens, `/logs` for per-session request logs
-- **Web Dashboard** — real-time stats (by provider, project, operation, session), token charts, cost estimation including Anthropic CLI sessions, error drill-down with slide panel, log viewer with full message detail; **Projects page** for creating, starting, and stopping projects from the browser
+- **Desktop Dashboard** (hidden by default, `ENABLE_DESKTOP_DASHBOARD=true`) — real-time stats (by provider, project, operation, session), token charts, cost estimation including Anthropic CLI sessions, error drill-down with slide panel, log viewer with full message detail; **Projects page** for creating, starting, and stopping projects from the browser
 - **Telegram Mini App** — mobile WebApp (Dev Hub button) with git browser (files/log/status/diffs), permission manager (Allow/Deny/Always), and session monitor with API stats (by model, including Anthropic CLI usage); auto-themed to Telegram's light/dark mode
 
 ### Operations
@@ -262,18 +254,16 @@ A long recap is never cut for text — it's sent whole, in one collapsed quote �
 
 `TTS_PROVIDER=auto` (the default) picks the chain by language and starts locally:
 
-**Provider chain (Russian):** Piper (local) → Yandex SpeechKit → Groq  
-**Provider chain (English):** Piper (local) → Kokoro-82M (local) → Groq
+**Provider chain (Russian):** Piper (local) → Yandex SpeechKit  
+**Provider chain (English):** Piper (local)
 
 | Provider | Set in `.env` | Notes |
 |---|---|---|
 | **Piper** | `PIPER_DIR`, `PIPER_MODEL_RU` / `PIPER_MODEL_EN` | First in `auto`; local offline TTS, no API key, no per-reply cost |
 | **Yandex SpeechKit** | `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` | Best Russian quality; service account needs `ai.speechkit.tts` IAM role |
-| **Kokoro** | `KOKORO_VOICE`, `KOKORO_DTYPE` | Local offline TTS (English fallback when Piper is unavailable); model bundled via `kokoro-js`, no API key |
-| **Groq** | `GROQ_API_KEY` | Cloud fallback; English-only (Orpheus); free tier: 3600 tokens/day |
-| **OpenAI TTS** | `OPENAI_API_KEY` | Good multilingual including Russian; only used when pinned with `TTS_PROVIDER=openai` |
+| Kokoro, Groq, OpenAI | `TTS_PROVIDER=kokoro`, `groq` or `openai` | Being phased out: used only when named here, never by `auto` |
 
-See [Voice Conversations](guides/voice.md) for the full recap pipeline, speech normalization pass, and troubleshooting.
+See [Voice Conversations](guides/voice.md) for the full recap pipeline, optional speech normalization pass, and troubleshooting.
 
 ### Voice Transcription (ASR)
 
@@ -418,14 +408,15 @@ Your Telegram User ID: 123456789
 Get your ID from [@userinfobot](https://t.me/userinfobot): send `/start` → it replies with your numeric ID.
 
 ```
-LLM Provider for standalone mode:
-❯ 1. Anthropic (best quality, requires API key)
-  2. Google AI (Gemma 4 models, free tier available)
-  3. OpenRouter (many models, free & paid)
-  4. Ollama (local, free)
+LLM provider for session summaries (optional):
+❯ 1. None (Claude Code sessions work without it)
+  2. Anthropic (best quality, requires API key)
+  3. Google AI (Gemma 4 models, free tier available)
+  4. OpenRouter (many models, free & paid)
+  5. Ollama (local, free)
 ```
 
-This is for **standalone mode** (when no CLI session is active). Choose **Google AI** for Gemma 4 models, **OpenRouter** for variety, or **Ollama** for fully local.
+Press Enter to skip it: Claude Code sessions do not use this key. It pays for session summaries and for the optional `/standalone` chat; without one, both use a local Ollama if you have it.
 
 If Ollama is running on your machine, the wizard detects it automatically and offers to use it for **memory search + summarization**:
 
@@ -466,7 +457,7 @@ Press Enter to accept defaults. The wizard then runs automatically:
 10. Installs `helyx@USER` systemd service for auto-start on boot (requires `sudo`; prints manual command if unavailable)
 11. Optionally registers project directories — or skip and add later with `helyx add /path/to/project`
 
-For the full wizard reference (all TTS options, Piper voice catalog, Yandex/Kokoro configuration, webhook setup) see [docs/dev/onboarding.md](docs/dev/onboarding.md#2-run-the-interactive-setup-wizard).
+For the full wizard reference (all TTS options, Piper voice catalog, Yandex configuration, webhook setup) see [docs/dev/onboarding.md](docs/dev/onboarding.md#2-run-the-interactive-setup-wizard).
 
 ### Usage Scenarios
 
@@ -694,7 +685,7 @@ ollama pull nomic-embed-text
 | `ALLOWED_USERS` | Yes* | Comma-separated Telegram user IDs. Required unless `ALLOW_ALL_USERS=true` |
 | `ALLOW_ALL_USERS` | No | Set to `true` to allow all users (no access control). Dangerous in production. |
 | `LOG_LEVEL` | No | Pino log level: `trace`, `debug`, `info`, `warn`, `error` (default: `debug`) |
-| `ANTHROPIC_API_KEY` | No | Anthropic API (best quality standalone) |
+| `ANTHROPIC_API_KEY` | No | Anthropic API, for session summaries and `/standalone`. Claude Code sessions do not need it |
 | `CLAUDE_MODEL` | No | Claude model for CLI sessions (default: `claude-sonnet-4-20250514`) |
 | `MAX_TOKENS` | No | Max tokens per response (default: `8192`) |
 | `GOOGLE_AI_API_KEY` | No | Google AI API ([aistudio.google.com](https://aistudio.google.com/apikey)) |
@@ -712,7 +703,9 @@ ollama pull nomic-embed-text
 | `KNOWLEDGE_BASE` | No | Path to knowledge base for `/skills` and `/rules` |
 | `HOST_CLAUDE_CONFIG` | No | Mount point for ~/.claude in Docker (default: `/host-claude-config`) |
 | `HELYX_PROFILE` | No | Deployment profile: `minimal`, `local`, `full` — written by the setup wizard |
-| `ENABLE_DASHBOARD` | No | Serve the web dashboard at runtime. Must agree with `WITH_DASHBOARD` |
+| `ENABLE_DASHBOARD` | No | Serve the Mini App and the dashboard API at runtime. Must agree with `WITH_DASHBOARD` |
+| `ENABLE_DESKTOP_DASHBOARD` | No | Also serve the desktop dashboard at `/` (default: `false`). The Mini App and the API do not depend on it |
+| `TTS_LLM_NORMALIZE` | No | Let Groq or OpenRouter rewrite replies before they are spoken (default: `false`) |
 | `WITH_DASHBOARD` | No | Docker **build** arg — include the dashboard in the image (default: `false`). Enabling `ENABLE_DASHBOARD` on an image built without it yields empty pages |
 | `HELYX_IMAGE` | No | Image the `bot` service runs (default: `helyx-bot:latest`) |
 | `ARCHIVE_TTL_DAYS` | No | Days before archived messages/permissions are deleted (default: `30`) |
@@ -809,7 +802,7 @@ The backup is loaded into a scratch database and swapped in only if it loads com
 | Database | PostgreSQL 16 + [pgvector](https://github.com/pgvector/pgvector) |
 | Embeddings | [Ollama](https://ollama.ai) (nomic-embed-text) |
 | Voice ASR | [Groq](https://console.groq.com) (whisper-large-v3) + local Whisper HTTP (offline fallback) |
-| Voice TTS | Yandex SpeechKit + Piper (local) + Kokoro-82M (local) + Groq |
+| Voice TTS | Piper (local) + Yandex SpeechKit |
 | DB Client | [postgres](https://github.com/porsager/postgres) |
 | Dashboard | [React](https://react.dev) + [Tailwind CSS](https://tailwindcss.com) + [Vite](https://vite.dev) |
 
