@@ -105,7 +105,7 @@ describe("what startSupervisor registers", () => {
 
   const AFTER_OFFSETS: Array<[ms: number, count: number, what: string]> = [
     [30_000, 1, "process_health heartbeat"],
-    [60_000, 4, "session heartbeat, stuck queue, recovery check, channel heartbeat"],
+    [60_000, 5, "session heartbeat, stuck queue, recovery check, channel heartbeat, morning digest"],
     [90_000, 1, "error stream"],
     [2 * 60_000, 2, "unanswered messages and context pressure"],
     [5 * 60_000, 2, "voice cleanup and the status broadcast"],

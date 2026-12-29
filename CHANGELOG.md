@@ -14,6 +14,17 @@ channel, about a week behind, with the installed version as the minimum. A
 channel you already chose is kept. **On an existing installation, run
 `helyx mcp-register` once.** See `docs/claude-code-versions.md`.
 
+### feat: a morning digest in the supervisor topic
+
+- Once a day, at 09:00 host time, one message says who is waiting for you and
+  what each project answered in the last 24 hours. Questions and permission
+  requests that timed out overnight count as waiting until you write to that
+  session. Set `MORNING_DIGEST_AT` to another time, or to `off`.
+- `/api/stats/claude-code` counts each API response once. Claude Code writes a
+  response as several transcript lines that repeat its usage, so token and cost
+  totals were too high. The digest shows no cost yet: output tokens in a
+  transcript can be a placeholder, and that is not solved here.
+
 ### fix: keep text on this machine until it is meant to leave
 
 - A voice reply is checked for secrets before Groq or OpenRouter rewrites it for

@@ -19,6 +19,8 @@
  *                           alert with restart button, no auto-restart. Catches a dead MCP channel
  *                           (channel.ts killed, claude left running) that Loop 1 cannot see: no status
  *                           message and no pane spinner for its staleness checks to measure.
+ *  13. Morning digest     — once a day at MORNING_DIGEST_AT (host time, default 09:00, "off" disables):
+ *                           who is waiting for the operator, then what each project answered.
  *
  * Alerting: Telegram topic SUPERVISOR_CHAT_ID / SUPERVISOR_TOPIC_ID (from .env).
  *           JOINBOX_TOPIC_ID (optional) — preferred fallback for stuck-message forwarding.
@@ -66,6 +68,7 @@ import { hasOpenQuestion } from "../services/ask-question.ts";
 import { sessionFold } from "../services/fold-marker.ts";
 import { sessionLimit, limitedSessions, limitLabel, resetLabel, readLimitMarker, limitFromMarker } from "../services/limit-marker.ts";
 import { SessionPulse } from "../services/session-pulse.ts";
+import { sendMorningDigest, digestTime } from "../services/morning-digest.ts";
 import {
   sessionProblemKey,
   projectFromSessionProblemKey,
@@ -3059,6 +3062,34 @@ export function startSupervisor(sql: postgres.Sql, runShell: RunShell): void {
     scheduledReviewTimer.unref?.();
   }, 70_000);
 
+  // Loop 13: the morning digest — looks at the clock every 60s, posts once a day.
+  const digestAt = digestTime(process.env.MORNING_DIGEST_AT);
+  setTimeout(() => {
+    let digestRunning = false;
+    const digestTimer = setInterval(() => {
+      if (digestRunning || !BOT_TOKEN || !SUPERVISOR_CHAT_ID) return;
+      digestRunning = true;
+      sendMorningDigest({
+        sql,
+        at: digestAt,
+        now: new Date(),
+        send: async (text) => {
+          const sent = await tgPost("sendMessage", {
+            chat_id: SUPERVISOR_CHAT_ID,
+            text,
+            parse_mode: "HTML",
+            link_preview_options: { is_disabled: true },
+            ...(SUPERVISOR_TOPIC_ID > 0 ? { message_thread_id: SUPERVISOR_TOPIC_ID } : {}),
+          });
+          return sent !== null;
+        },
+      })
+        .catch((err: any) => console.error(`[supervisor] morning digest failed: ${err?.message ?? err}`))
+        .finally(() => { digestRunning = false; });
+    }, 60_000);
+    digestTimer.unref?.();
+  }, 55_000);
+
   // Loop: Recovery check — every 60s (offset 30s from session loop)
   setTimeout(() => {
     const recoveryTimer = setInterval(() => {
@@ -3087,6 +3118,6 @@ export function startSupervisor(sql: postgres.Sql, runShell: RunShell): void {
     "[supervisor] watchdog running (session+limits:60s, queue:60s, process-health:30s, voice:5min, " +
       `status:5min, idle-compact:30min/${IDLE_COMPACT_MIN}min-threshold, pulse:8min, gemma-health:10min, ` +
       "unanswered:2min, bot-alive:20s, error-stream:90s, reviewer-health:30min, " +
-      "scheduled-review:15min, recovery:60s)",
+      `scheduled-review:15min, morning-digest:${digestAt ?? "off"}, recovery:60s)`,
   );
 }
