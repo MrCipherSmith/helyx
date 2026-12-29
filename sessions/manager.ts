@@ -30,6 +30,11 @@ export interface Session {
   cliConfig: Record<string, unknown>;
 }
 
+/** The bot_config key that records a deliberate /standalone in one chat. */
+function standaloneKey(chatId: string): string {
+  return `standalone_chat:${chatId}`;
+}
+
 /** Display name shown in Telegram: "keryx · remote", "goodai-base · local", "standalone" */
 export function sessionDisplayName(s: Pick<Session, "id" | "project" | "source" | "name" | "clientId">): string {
   if (s.id === 0) return "standalone";
@@ -345,6 +350,32 @@ export class SessionManager {
       VALUES (${chatId}, ${sessionId})
       ON CONFLICT (chat_id) DO UPDATE SET active_session_id = ${sessionId}
     `;
+    // `active_session_id = 0` alone does not say whether anyone chose it: a chat
+    // whose session was deleted used to be parked there too.
+    if (sessionId === 0) {
+      await sql`
+        INSERT INTO bot_config (key, value) VALUES (${standaloneKey(chatId)}, 'chosen')
+        ON CONFLICT (key) DO UPDATE SET value = 'chosen', updated_at = NOW()
+      `;
+    } else {
+      await sql`DELETE FROM bot_config WHERE key = ${standaloneKey(chatId)}`;
+    }
+  }
+
+  /** Whether the operator switched this chat to standalone mode themselves. */
+  async isStandaloneChosen(chatId: string): Promise<boolean> {
+    const rows = await sql`
+      SELECT 1 FROM chat_sessions cs
+      JOIN bot_config bc ON bc.key = ${standaloneKey(chatId)}
+      WHERE cs.chat_id = ${chatId} AND cs.active_session_id = 0
+    `;
+    return rows.length > 0;
+  }
+
+  /** Leave the chat with nothing selected. */
+  async clearActiveSession(chatId: string): Promise<void> {
+    await sql`DELETE FROM chat_sessions WHERE chat_id = ${chatId}`;
+    await sql`DELETE FROM bot_config WHERE key = ${standaloneKey(chatId)}`;
   }
 
   getSessionIdByClient(clientId: string): number | undefined {

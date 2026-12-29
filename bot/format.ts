@@ -110,3 +110,10 @@ export function markdownToTelegramHtml(text: string): string {
 
   return result.trim();
 }
+
+export const SELECT_SESSION_HINT =
+  "/sessions — выбрать сессию\n" +
+  "/standalone — общаться с LLM без проекта";
+
+/** Sent when a chat has nothing selected, in place of forwarding the message anywhere. */
+export const NO_SESSION_SELECTED = `⚠️ Сессия не выбрана, сообщение никуда не отправлено.\n\n${SELECT_SESSION_HINT}`;

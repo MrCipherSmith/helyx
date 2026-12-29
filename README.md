@@ -293,7 +293,7 @@ See [Voice Conversations](guides/voice.md) for the full recap pipeline, speech n
 4. Permission requests forwarded as inline buttons with input preview (file path + syntax-highlighted diff)
 5. CLI responds via `reply` → HTML-formatted message in Telegram
 
-**Standalone mode:**
+**Standalone mode** (chosen with `/standalone`; a private chat with nothing selected asks you to pick a session):
 1. Telegram message → compose prompt (short-term context + long-term memory recall)
 2. Stream LLM response with periodic message edits
 3. Final edit applies Markdown → HTML formatting
@@ -655,7 +655,7 @@ CliAdapter interface
 └── ClaudeAdapter — message_queue INSERT → channel.ts picks up → MCP notify
 ```
 
-Adapters are registered at startup (`adapters/index.ts`). The `sessions/router.ts` resolves the active session to one of three modes: `standalone`, `cli`, or `disconnected`.
+Adapters are registered at startup (`adapters/index.ts`). The `sessions/router.ts` resolves the active session to one of four modes: `standalone`, `cli`, `disconnected`, or `unselected`.
 
 ## MCP Tools
 

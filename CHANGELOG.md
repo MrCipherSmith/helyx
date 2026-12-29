@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### fix: keep text on this machine until it is meant to leave
+
+- A voice reply is checked for secrets before Groq or OpenRouter rewrites it for
+  speech, not only before a remote voice reads it. If the check finds something
+  or cannot run (`keryx` is not installed), the text is read as it is by the
+  local voice. `EXTERNAL_BOUNDARY_SCAN_ENABLED=false` turns the check off.
+- A private chat with no session selected asks you to choose one instead of
+  sending the message to the LLM. **To keep chatting with the LLM, send
+  `/standalone` once after upgrading.**
+- A file sent while its session restarts waits in the queue instead of going to
+  the LLM.
+
 ## v1.59.1
 
 ### fix(channel): the response guard's stuck cap assumed every provider streams
