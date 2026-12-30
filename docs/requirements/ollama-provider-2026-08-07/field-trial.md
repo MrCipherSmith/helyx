@@ -1,7 +1,7 @@
 # Field Trial — What The Hardware Actually Does
 
 Version: 1.0.0
-Run: 2026-08-07 19:05–19:44, project `arena` bound to the local provider,
+Run: 2026-08-07 19:05–19:44, project `ml-lab` bound to the local provider,
 model `geekom-model-1` (qwen3:14b), CPU-only host.
 
 The translation works. The hardware does not carry it. Both halves of that
@@ -25,7 +25,7 @@ truncated.
 
 ## What the real session showed
 
-`arena` was restarted on the provider and given one message. The numbers come
+`ml-lab` was restarted on the provider and given one message. The numbers come
 from `journalctl -u ollama`:
 
 ```
@@ -72,7 +72,7 @@ could fix:
   evaluation is the part a GPU accelerates by one to two orders of magnitude,
   which is what would move this from unusable to merely slow.
 
-`OLLAMA_PROXY_ENABLED` is back to `false` and `arena` is back on its previous
+`OLLAMA_PROXY_ENABLED` is back to `false` and `ml-lab` is back on its previous
 provider. The flag is where the work is preserved: when there is a GPU, this
 becomes a one-line change and the translation is already tested.
 

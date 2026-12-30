@@ -135,13 +135,13 @@ Env-переменная `STUCK_QUEUE_FORWARD_MINUTES` (целое число, �
 Feature: Голосовое переживает disconnected-сессию
 
   Scenario: Голосовое приходит, пока сессия рестартует
-    Given форум-топик привязан к проекту "hypercape"
-    And сессия "hypercape" имеет статус "disconnected"
+    Given форум-топик привязан к проекту "my-app"
+    And сессия "my-app" имеет статус "disconnected"
     When пользователь отправляет голосовое сообщение в этот топик
     Then бот скачивает и транскрибирует аудио
-    And вставляет строку в message_queue для session_id "hypercape"
+    And вставляет строку в message_queue для session_id "my-app"
     And отвечает "🎤 Transcribed: <text>\n⏳ Сессия перезапускается — доставлю автоматически"
-    When сессия "hypercape" поднимается
+    When сессия "my-app" поднимается
     Then поллер доставляет поставленную в очередь транскрипцию
 
   Scenario: Голосовое приходит в топик без привязки (session_id = 0)

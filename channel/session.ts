@@ -27,7 +27,7 @@ const LEASE_RETRY_DELAY_MS = 1000;
  * 20 attempts at 1s apart — 20 seconds of retrying before falling through to
  * the stale-or-live decision below.
  *
- * Was 5 (5 seconds) until the 2026-10-08/09 vantage-frontend incident: when
+ * Was 5 (5 seconds) until the 2026-10-08/09 shop-frontend incident: when
  * run-cli.sh restarts `claude` for this same project, the new channel.ts's
  * very first acquire attempts race against its own dying predecessor, whose
  * `releaseLease()` (a DB round trip on its own shutdown path) hadn't

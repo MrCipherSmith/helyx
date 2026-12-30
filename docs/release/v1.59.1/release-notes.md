@@ -10,7 +10,7 @@ provider for a hung session, and the installer's seven found gaps are closed.
 ### The response guard no longer punishes a provider for not streaming
 
 MiniMax answers in one block, with no incremental output. tmux sat silent for
-the whole turn — 20-30 minutes was observed in production on ARENA and
+the whole turn — 20-30 minutes was observed in production on ml-lab and
 olimpyx — and the guard's rearm cap (6 cycles, 30 minutes) had no way to tell
 that apart from a genuine hang. It fired on ordinary, successful replies,
 deleting the status message and requeuing a question that had already been

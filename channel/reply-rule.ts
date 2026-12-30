@@ -6,9 +6,9 @@
  * looking at. Every session that has ever "gone silent after answering" was a
  * session that answered in the terminal.
  *
- * Until now the rule was nowhere. `arena` hung on it and its CLAUDE.md is
- * about models; `vantage-frontend` (34 KB of project rules) and
- * `vantage-backend` (10 KB) never mention `reply` either, and neither does the
+ * Until now the rule was nowhere. `ml-lab` hung on it and its CLAUDE.md is
+ * about models; `shop-frontend` (34 KB of project rules) and
+ * `shop-backend` (10 KB) never mention `reply` either, and neither does the
  * global one — they work because the model guesses right, which is not a
  * mechanism. The tool's description was a single line ("Send a message to a
  * Telegram chat") that says what it does and not that it is the only way out.

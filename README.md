@@ -55,7 +55,7 @@ Open the **General** topic and send:
 The bot will:
 - Verify the group has Topics enabled
 - Save the group chat ID to `bot_config`
-- Create one topic per registered project (`keryx`, `helyx`, `vantage-frontend`, …)
+- Create one topic per registered project (`keryx`, `helyx`, `shop-frontend`, …)
 - Pin a **Dev Hub** button in General topic (opens the Mini App WebApp)
 - Reply: `✅ Forum configured. N topics created.`
 
