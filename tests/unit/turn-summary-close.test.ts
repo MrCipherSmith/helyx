@@ -1,7 +1,7 @@
 /**
  * Closing the turn whose answer was forwarded.
  *
- * The reported case: arena answers in its terminal without calling `reply`,
+ * The reported case: ml-lab answers in its terminal without calling `reply`,
  * the Stop hook forwards the text into the topic as "итог хода" — and the
  * dialogue stops anyway. The operator's next message sat in `message_queue`
  * for two minutes forty-five, because the status the turn left open kept the
@@ -38,8 +38,8 @@ async function manager() {
   const ctx: StatusContext = {
     sql: db.sql as unknown as StatusContext["sql"],
     sessionId: () => 1,
-    sessionName: () => "arena",
-    projectName: "arena",
+    sessionName: () => "ml-lab",
+    projectName: "ml-lab",
     token: () => "fake-token",
   };
 

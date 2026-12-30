@@ -720,7 +720,7 @@ async function pollWindows(
     // 0b. "Resume from summary vs full session" gate — Claude Code's own
     //     --continue checkpoint on a large/old session. Left untouched, the
     //     session just sits here until a human happens to notice and press
-    //     Enter (observed today: keryx and vantage-frontend both frozen here
+    //     Enter (observed today: keryx and shop-frontend both frozen here
     //     for hours after an unrelated restart, looking indistinguishable
     //     from "not responding"). Auto-accept the recommended default
     //     (option 1, already highlighted) and tell the operator it happened,

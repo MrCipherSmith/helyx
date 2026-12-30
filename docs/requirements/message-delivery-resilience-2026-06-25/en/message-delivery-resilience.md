@@ -136,13 +136,13 @@ For each stuck message (`delivered = false`, `forwarded_at IS NULL`, age > thres
 Feature: Voice message survives disconnected session
 
   Scenario: Voice arrives while session is restarting
-    Given a forum topic mapped to project "hypercape"
-    And the "hypercape" session status is "disconnected"
+    Given a forum topic mapped to project "my-app"
+    And the "my-app" session status is "disconnected"
     When a user sends a voice message to that topic
     Then the bot downloads and transcribes the audio
-    And inserts a row in message_queue for the "hypercape" session_id
+    And inserts a row in message_queue for the "my-app" session_id
     And replies "🎤 Transcribed: <text>\n⏳ Session restarting — will deliver on reconnect"
-    When the "hypercape" session comes back online
+    When the "my-app" session comes back online
     Then the poller delivers the queued transcription to that session
 
   Scenario: Voice arrives when no session is mapped (session_id = 0)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### docs: neutral project names in examples
+
+Docs, comments and test fixtures use made-up project names instead of real ones. No behaviour changes.
+
 ### feat: summaries through a separate API, with the secrets scan
 
 `SUMMARIZE_API_KEY` and `SUMMARIZE_API_MODEL` send summaries, project facts and memory deduplication to an
@@ -207,7 +211,7 @@ Dashboard and setup:
 ### fix(channel): the response guard's stuck cap assumed every provider streams
 
 MiniMax answers in one block with no incremental output, so tmux sat silent for
-the whole turn — 20-30 minutes was observed in production on ARENA and olimpyx.
+the whole turn — 20-30 minutes was observed in production on ml-lab and olimpyx.
 The guard's rearm cap (6 cycles, 30 minutes) was built around a streaming
 assumption every provider in use actually held; against MiniMax it fired on
 ordinary, successful replies, deleting the status and requeuing a question that
@@ -929,7 +933,7 @@ poller holds messages for busy chats. The operator read the answer and then
 watched their next message sit in `message_queue` until the response guard
 happened to look at it, between five and ten minutes later.
 
-Measured on `arena`: message queued at 21:20:30, delivered at 21:23:15, and
+Measured on `ml-lab`: message queued at 21:20:30, delivered at 21:23:15, and
 what delivered it was the guard's second firing, not anything that knew the
 turn was over.
 
@@ -948,9 +952,9 @@ the turn being closed is left alone.
 ### feat: the reply rule, stated where every session can see it
 
 The rule the whole channel rests on — the operator reads what goes through the
-`reply` tool and nothing else — was written down nowhere. `arena` hung on that;
-its CLAUDE.md is about models. `vantage-frontend` (34 KB of project rules) and
-`vantage-backend` (10 KB) never mention the channel either, and neither does
+`reply` tool and nothing else — was written down nowhere. `ml-lab` hung on that;
+its CLAUDE.md is about models. `shop-frontend` (34 KB of project rules) and
+`shop-backend` (10 KB) never mention the channel either, and neither does
 the global CLAUDE.md: they work because the model guesses right, which is not a
 mechanism. The tool's own description was "Send a message to a Telegram chat" —
 true, and no help to a session deciding whether printing the answer is enough.

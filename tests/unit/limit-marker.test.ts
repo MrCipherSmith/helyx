@@ -196,7 +196,7 @@ describe("what crosses the process boundary", () => {
     db.program("s.metadata ? 'limit'", {
       rows: [
         { session_id: 11, project: "helyx", metadata: { limit: marker() } },
-        { session_id: 12, project: "vantage", metadata: { limit: marker({ startedAt: 1, resetsAt: 2 }) } },
+        { session_id: 12, project: "shop", metadata: { limit: marker({ startedAt: 1, resetsAt: 2 }) } },
       ],
     });
 

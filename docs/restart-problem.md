@@ -137,7 +137,7 @@ Operational fix without killing bench tmux sessions:
    tmux kill-window -t bots:_bootstrap
    ```
 
-Result: all primary remote sessions became `active` (helyx, keryx, goodai, goodai-base, vantage-*, carlson-bot, altsay, kesha-voice-kit, deprecated). Claude + channel processes running.
+Result: all primary remote sessions became `active` (helyx, keryx, goodai, goodai-base, shop-*, carlson-bot, altsay, kesha-voice-kit, deprecated). Claude + channel processes running.
 
 **Note:** Stopping `helyx-tmux.scope` would also kill the shared tmux server and thus **all** user sessions including bench. Prefer creating `bots` on the existing server when possible.
 

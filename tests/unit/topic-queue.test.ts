@@ -37,7 +37,7 @@ describe("runWithTimeout", () => {
 describe("enqueueForTopic", () => {
   test("a hung task times out without blocking a chained task on the same topic", async () => {
     // enqueueForTopic chains each task as prev.then(() => runWithTimeout(task, key))
-    // — the exact case that jammed the Vantage FrontEnd topic on 2026-08-28. This
+    // — the exact case that jammed the Shop Frontend topic on 2026-08-28. This
     // reproduces that chain directly so the timeout can be short instead of the
     // real 5-minute TASK_TIMEOUT_MS.
     const key = `test-hang-${Date.now()}`;

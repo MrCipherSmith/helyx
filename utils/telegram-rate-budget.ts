@@ -2,7 +2,7 @@
  * Shared Telegram rate budget across concurrent `channel.ts` subprocesses.
  * Leaf module — no imports from `channel/`.
  *
- * ~10 projects (helyx, keryx, arena, goodai, …) each run their own `channel.ts`
+ * ~10 projects (helyx, keryx, ml-lab, goodai, …) each run their own `channel.ts`
  * subprocess, and every one of them sends to the *same* Telegram bot token and
  * chat_id — the group is one supergroup, project topics are just
  * `message_thread_id`s inside it, and Telegram enforces its rate limit per
