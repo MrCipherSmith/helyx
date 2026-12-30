@@ -60,7 +60,7 @@ helyx mcp-register
 helyx full-restart
 ```
 
-`full-restart` interrupts the bot and every session. Migrations v58 to v60 run
+`full-restart` interrupts the bot and every session. Migrations v58 to v61 run
 automatically when the bot starts.
 
 "Always allow" rules saved by older versions stay in force. Look for `Bash(*)` in

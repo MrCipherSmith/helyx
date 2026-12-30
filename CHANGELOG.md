@@ -19,6 +19,12 @@ container has no ffmpeg. Order: resident GigaAM, per-message engine (`GIGA_ASR_E
 Both are off until their variables are set. Tests pin them empty so the provider-order tests do not
 depend on a machine's `.env`.
 
+### fix: "Always" on a database that ran another migration 58
+
+An unmerged branch used the same migration number, and a database that ran it
+would have skipped the column "Always" needs, without an error. Migration v61
+adds the column where it is missing.
+
 ### feat: proof that Claude got a Telegram message
 
 `delivered` in `message_queue` only ever meant "written to Claude Code's pipe".
