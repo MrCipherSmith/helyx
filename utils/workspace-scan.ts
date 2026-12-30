@@ -23,6 +23,10 @@ export const IDLE_DAYS = 7;
 
 /** Where agents put worktrees. A worktree anywhere else may be the operator's own. */
 const AGENT_ROOTS = [".worktrees", join(".claude", "worktrees")];
+/** The same, plus where keryx reviews check branches out, in any checkout of the project. */
+const AGENT_PLACE = /\/(\.worktrees|\.claude\/worktrees|\.metaproject\/worktrees|\.metaproject\/data\/reviews?)\//;
+/** The one doubt that is about the place and not about the content. */
+export const OUTSIDE = "лежит не в папке для агентов";
 
 /** Tool caches at the top of a project that are rebuilt on the next run. */
 const CACHES = [
@@ -37,8 +41,22 @@ const REBUILT_DIRS = new Set([
   ".venv", "venv", ".gradle", "graphify-out",
 ]);
 const REBUILT_FILE = /(\.(log|pyc|tsbuildinfo)|\/\.DS_Store|\/\.eslintcache)$/;
-/** What keryx generates and its own .gitignore block calls disposable. */
-const KERYX_GENERATED = /^\.metaproject\/(runtime|data|core|reports)\//;
+/**
+ * What keryx writes from the sources or from a command's output, tracked or not.
+ *
+ * Named one by one: `.metaproject/data` also holds review reports and memories,
+ * which nothing writes again.
+ */
+const KERYX_GENERATED = new RegExp(
+  "^\\.metaproject/(" + [
+    "(runtime|core|reports)/",
+    "data/gdgraph/",
+    "data/testing/((context\\.(json|md)|recommendations\\.md)$|(artifacts|history|logs|raw|storage)/)",
+    "data/memory/(artifacts|index|embeddings|raw|storage)/",
+    "data/(gdctx|gdwiki|health|security)/(artifacts|history|link-check|queries|raw|storage|summaries)/",
+    "data/tasks/(runtime|logs)/",
+  ].join("|") + ")",
+);
 
 export type CandidateKind = "worktree" | "folder" | "cache";
 
@@ -52,6 +70,8 @@ export interface Candidate {
   reasons: string[];
   /** The commit a worktree is on; empty for the other kinds. */
   head: string;
+  /** Changed files that a tool writes again, so they are no doubt. */
+  generated: string[];
 }
 
 export interface ScanInput {
@@ -188,18 +208,22 @@ async function countCommits(dir: string, args: string[]): Promise<number> {
 }
 
 /** What would be lost, or is unclear, if this worktree were deleted. */
-async function worktreeDoubts(tree: Worktree, main: Worktree, gitDir: string): Promise<string[]> {
+async function worktreeDoubts(tree: Worktree, main: Worktree, gitDir: string): Promise<{ doubts: string[]; generated: string[] }> {
   const doubts: string[] = [];
   if (tree.locked !== null) doubts.push(`заблокирована в git${tree.locked ? `: ${tree.locked}` : ""}`);
 
-  const { changed, ignored } = parseStatus(await git(
+  const { changed: all, ignored } = parseStatus(await git(
     tree.path, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
   ));
+  const generated = all.filter((path) => KERYX_GENERATED.test(path));
+  const changed = all.filter((path) => !KERYX_GENERATED.test(path));
   if (changed.length > 0) doubts.push(`незакоммиченные файлы (${changed.length}): ${named(changed)}`);
 
   const own: string[] = [];
   for (const entry of ignored) {
     if (isRebuilt(entry)) continue;
+    // Usually node_modules of the main checkout. Only the link goes, not what it points to.
+    if ((await lstat(join(tree.path, entry))).isSymbolicLink()) continue;
     // Usually a copy of the project's own .env, which stays where it is.
     if (!(await sameIn(join(main.path, entry), join(tree.path, entry)))) own.push(entry);
   }
@@ -225,7 +249,7 @@ async function worktreeDoubts(tree: Worktree, main: Worktree, gitDir: string): P
   if (["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply"]
     .some((name) => existsSync(join(gitDir, name)))) doubts.push("незавершённый merge или rebase");
   if (existsSync(join(gitDir, "modules"))) doubts.push("есть подмодули");
-  return doubts;
+  return { doubts, generated };
 }
 
 /**
@@ -243,13 +267,13 @@ export async function* scanProject(input: ScanInput): AsyncGenerator<Candidate> 
   const main = trees[0]!;
   const cutoff = new Date(now - IDLE_DAYS * DAY_MS);
   const roots = await Promise.all(AGENT_ROOTS.map((root) => real(join(main.path, root))));
-  const agentPlaces = [...roots, await real(tmpdir()), await real("/tmp")];
+  const temp = [await real(tmpdir()), await real("/tmp")];
   const reserved = await Promise.all(input.inUse.map(real));
 
   const check = async (
     kind: CandidateKind,
     path: string,
-    inspect: () => Promise<{ doubts: string[]; head?: string } | null>,
+    inspect: () => Promise<{ doubts: string[]; head?: string; generated?: string[] } | null>,
   ): Promise<Candidate | null> => {
     if (only && path !== only) return null;
     try {
@@ -261,7 +285,12 @@ export async function* scanProject(input: ScanInput): AsyncGenerator<Candidate> 
       const running = await processDirs();
       if (running?.some((dir) => within(dir, resolved))) return null;
       const reasons = running ? found.doubts : [...found.doubts, "не удалось проверить, работает ли в ней кто-то"];
-      return { kind, project, repo: main.path, path, verdict: reasons.length ? "ask" : "remove", reasons, head: found.head ?? "" };
+      return {
+        kind, project, repo: main.path, path, reasons,
+        verdict: reasons.length ? "ask" : "remove",
+        head: found.head ?? "",
+        generated: found.generated ?? [],
+      };
     } catch (err: any) {
       input.onProblem?.(path, err?.message ?? String(err));
       return null;
@@ -282,10 +311,10 @@ export async function* scanProject(input: ScanInput): AsyncGenerator<Candidate> 
         const info = await lstat(join(gitDir!, file)).catch(() => null);
         if (info && info.mtime > cutoff) return null;
       }
-      const doubts = await worktreeDoubts(tree, main, gitDir!);
+      const { doubts, generated } = await worktreeDoubts(tree, main, gitDir!);
       const path = await real(tree.path);
-      if (!agentPlaces.some((place) => within(path, place))) doubts.unshift("лежит не в папке для агентов");
-      return { doubts, head: tree.head };
+      if (!AGENT_PLACE.test(path) && !temp.some((place) => within(path, place))) doubts.unshift(OUTSIDE);
+      return { doubts, head: tree.head, generated };
     });
     if (found) yield found;
   }
@@ -318,6 +347,14 @@ export async function* scanProject(input: ScanInput): AsyncGenerator<Candidate> 
   }
 }
 
+/** Undo changes to generated files, so that git's own check sees only the others. */
+async function restore(dir: string, files: string[]): Promise<void> {
+  await git(dir, "reset", "-q", "--", ...files);
+  const tracked = (await git(dir, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...files)).split("\0").filter(Boolean);
+  if (tracked.length > 0) await git(dir, "checkout", "-q", "HEAD", "--", ...tracked);
+  for (const file of files) if (!tracked.includes(file)) await rm(join(dir, file), { force: true });
+}
+
 /**
  * Delete one checked item.
  *
@@ -326,6 +363,7 @@ export async function* scanProject(input: ScanInput): AsyncGenerator<Candidate> 
  */
 export async function removeCandidate(item: Candidate, force: boolean): Promise<void> {
   if (item.kind === "worktree") {
+    if (!force && item.generated.length > 0) await restore(item.path, item.generated);
     // Twice: once for changed files, once for a lock.
     await git(item.repo, "worktree", "remove", ...(force ? ["--force", "--force"] : []), "--", item.path);
   } else {

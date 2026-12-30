@@ -116,9 +116,9 @@ export async function handleSupervisorCallback(ctx: Context): Promise<void> {
     return;
   }
 
-  if (parsed.action === "cleanup_rm" || parsed.action === "cleanup_keep") {
-    const approve = parsed.action === "cleanup_rm";
-    const { decided, card } = await decideCleanup(sql, parsed.requestId, approve);
+  if (parsed.action === "cleanup_rm" || parsed.action === "cleanup_keep" || parsed.action === "cleanup_all") {
+    const approve = parsed.action !== "cleanup_keep";
+    const { decided, card } = await decideCleanup(sql, parsed.requestId, parsed.action);
     await ctx.answerCallbackQuery({
       text: decided ? (approve ? "Удаляю" : "Оставил") : card.length ? "По этой папке уже есть решение" : "Этого вопроса больше нет",
     });

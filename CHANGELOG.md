@@ -7,12 +7,15 @@
 Once a day (`WORKSPACE_CLEANUP_AT`, 09:30 host time by default, `off` disables) the supervisor looks for what
 agents leave in projects.
 
-- Deleted without asking: worktrees in `.worktrees/`, `.claude/worktrees/` or the temp directory, and tool
+- Deleted without asking: worktrees in `.worktrees/`, `.claude/worktrees/`, the review folders under
+  `.metaproject/` or the temp directory, and tool
   caches that git ignores, if nothing in them changed for 7 days, no process or session works there, and
   nothing in them exists only there. A report goes to the helyx topic.
 - Asked about in the helyx topic, with 🗑 and 📌 buttons per folder: uncommitted or untracked files, commits that
   are on no remote, ignored files such as `.env` that differ from the project's own, locked worktrees,
-  worktrees in other places, and folders git does not know. 📌 is asked again after 30 days.
+  worktrees in other places, and folders git does not know. 📌 is asked again after 30 days. At most two cards a
+  day, the largest folders first; clean worktrees in other places share one card and one 🗑 button.
+- Linked `node_modules` and files that keryx generates (the code graph, test context) are not a reason to ask.
 - A folder that changed after the question is not deleted, even after 🗑.
 - Branches and stashes are never deleted.
 

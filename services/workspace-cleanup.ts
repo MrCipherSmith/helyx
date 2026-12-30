@@ -13,6 +13,7 @@ import type postgres from "postgres";
 import { escapeHtml } from "../utils/html.ts";
 import { cleanupCallbackData } from "../utils/supervisor-callbacks.ts";
 import {
+  OUTSIDE,
   changedSince,
   formatSize,
   pathsInUse,
@@ -29,8 +30,12 @@ export const CLEANUP_RAN_KEY = "workspace_cleanup_ran";
 /** After the morning digest, and at an hour when a question can be answered. */
 export const DEFAULT_CLEANUP_AT = "09:30";
 
-/** Questions in one card. The rest wait for the next day. */
-export const MAX_QUESTIONS = 10;
+/**
+ * A day brings two cards at most, the largest folders first; the rest wait. The
+ * clean ones are answered together, so more of them fit.
+ */
+const MAX_DOUBTFUL = 10;
+const MAX_CLEAN = 15;
 const MAX_LISTED = 20;
 const KEEP_DAYS = 30;
 const RETENTION_DAYS = 90;
@@ -73,25 +78,40 @@ const STATUS_LINE: Record<Exclude<RequestStatus, "open">, string> = {
   gone: "✅ этой папки уже нет",
 };
 
+/** Nothing in these is at risk; only the place made them a question. */
+const isClean = (item: { reasons: string | string[] }) => String(item.reasons) === OUTSIDE;
+
 export function renderCleanupCard(card: CleanupRequest[]): string {
+  const clean = card.every(isClean);
   const lines = card.map((r, i) => {
-    const note = r.status === "open" ? escapeHtml(cut(r.reasons, 220)) : STATUS_LINE[r.status];
-    return `${i + 1}. ${itemLabel(r, Number(r.size_kb))}\n   ${note}`;
+    const note = r.status !== "open" ? STATUS_LINE[r.status] : clean ? "" : escapeHtml(cut(r.reasons, 220));
+    return `${i + 1}. ${itemLabel(r, Number(r.size_kb))}${note ? `\n   ${note}` : ""}`;
   });
   const open = card.some((r) => r.status === "open");
-  return [
-    open ? "🧹 <b>Удалить эти папки?</b> Сам не стал, есть сомнения." : "🧹 <b>Уборка: ответы получены</b>",
-    "",
-    ...lines,
-    ...(open ? ["", "Удаление нельзя отменить."] : []),
-  ].join("\n");
+  const title = !open
+    ? "🧹 <b>Уборка: ответы получены</b>"
+    : clean
+      ? "🧹 <b>Удалить эти worktree?</b> В них всё сохранено в git, но лежат они не в папках для агентов."
+      : "🧹 <b>Удалить эти папки?</b> Сам не стал, есть сомнения.";
+  return [title, "", ...lines, ...(open && !clean ? ["", "Удаление нельзя отменить."] : [])].join("\n");
 }
 
 export function cleanupKeyboard(card: CleanupRequest[]): Keyboard {
-  return card.flatMap((r, i) => (r.status !== "open" ? [] : [[
-    { text: `🗑 Удалить ${i + 1}`, callback_data: cleanupCallbackData("cleanup_rm", r.id) },
-    { text: `📌 Оставить ${i + 1}`, callback_data: cleanupCallbackData("cleanup_keep", r.id) },
-  ]]));
+  const open = card.map((r, i) => ({ r, n: i + 1 })).filter(({ r }) => r.status === "open");
+  const keep = ({ r, n }: (typeof open)[number], label = "📌") =>
+    ({ text: `${label} ${n}`, callback_data: cleanupCallbackData("cleanup_keep", r.id) });
+
+  if (open.length === 0) return [];
+  if (card.every(isClean)) {
+    // First the ones to keep, then the rest in one tap.
+    const rows: Keyboard = [[{ text: `🗑 Удалить все (${open.length})`, callback_data: cleanupCallbackData("cleanup_all", open[0]!.r.id) }]];
+    for (let i = 0; i < open.length; i += 5) rows.push(open.slice(i, i + 5).map((item) => keep(item)));
+    return rows;
+  }
+  return open.map((item) => [
+    { text: `🗑 Удалить ${item.n}`, callback_data: cleanupCallbackData("cleanup_rm", item.r.id) },
+    keep(item, "📌 Оставить"),
+  ]);
 }
 
 export function renderRemoved(removed: Removed[]): string {
@@ -125,14 +145,14 @@ export async function cardOf(sql: postgres.Sql, request: CleanupRequest): Promis
   `;
 }
 
-/** Close a request and redraw the card it is on. */
-async function settle({ sql, edit }: Pick<CleanupDeps, "sql" | "edit">, id: number, status: RequestStatus): Promise<void> {
-  const [row] = await sql<CleanupRequest[]>`
-    UPDATE cleanup_requests SET status = ${status}, decided_at = now() WHERE id = ${id} RETURNING *
-  `;
-  if (!row?.chat_id || !row.message_id) return;
-  const card = await cardOf(sql, row);
-  await edit(row.chat_id, Number(row.message_id), renderCleanupCard(card), cleanupKeyboard(card)).catch(() => {});
+async function setStatus(sql: postgres.Sql, id: number, status: RequestStatus): Promise<void> {
+  await sql`UPDATE cleanup_requests SET status = ${status}, decided_at = now() WHERE id = ${id}`;
+}
+
+async function redraw({ sql, edit }: Pick<CleanupDeps, "sql" | "edit">, request: CleanupRequest): Promise<void> {
+  if (!request.chat_id || !request.message_id) return;
+  const card = await cardOf(sql, request);
+  await edit(request.chat_id, Number(request.message_id), renderCleanupCard(card), cleanupKeyboard(card)).catch(() => {});
 }
 
 /** Run today's cleanup if it is due and has not run. True when it ran. */
@@ -150,13 +170,16 @@ export async function cleanWorkspaces(deps: CleanupDeps): Promise<{ removed: Rem
     WHERE status NOT IN ('open', 'approved') AND created_at < now() - make_interval(days => ${RETENTION_DAYS})
   `;
   // Read first: without this table nothing could be asked, so nothing is deleted either.
-  const quiet = await sql<{ id: number; path: string; status: RequestStatus }[]>`
-    SELECT id, path, status FROM cleanup_requests
+  const quiet = await sql<CleanupRequest[]>`
+    SELECT * FROM cleanup_requests
     WHERE status IN ('open', 'approved')
        OR (status = 'kept' AND decided_at > now() - make_interval(days => ${KEEP_DAYS}))
   `;
   for (const row of quiet) {
-    if (row.status === "open" && !existsSync(row.path)) await settle(deps, row.id, "gone");
+    if (row.status === "open" && !existsSync(row.path)) {
+      await setStatus(sql, row.id, "gone");
+      await redraw(deps, row);
+    }
   }
 
   const projects = await sql<{ name: string; path: string }[]>`SELECT name, path FROM projects ORDER BY name`;
@@ -195,7 +218,10 @@ export async function cleanWorkspaces(deps: CleanupDeps): Promise<{ removed: Rem
         }
         console.log(`[cleanup] deleted ${item.kind} ${item.path} (${kb} KB${item.head ? `, HEAD ${item.head}` : ""})`);
         removed.push({ item, kb });
-        if (answered) await settle(deps, answered.id, "removed");
+        if (answered) {
+          await setStatus(sql, answered.id, "removed");
+          await redraw(deps, answered);
+        }
       }
     } catch (err: any) {
       onProblem(project.path, err?.message ?? String(err));
@@ -203,17 +229,23 @@ export async function cleanWorkspaces(deps: CleanupDeps): Promise<{ removed: Rem
   }
 
   if (removed.length > 0) await post(renderRemoved(removed)).catch((err) => onProblem("report", String(err)));
-  const asked = await ask(deps, questions.slice(0, MAX_QUESTIONS));
+
+  const sized: Removed[] = [];
+  for (const item of questions) sized.push({ item, kb: await sizeKb(item.path) });
+  sized.sort((a, b) => b.kb - a.kb);
+  const asked =
+    await ask(deps, sized.filter((q) => isClean(q.item)).slice(0, MAX_CLEAN)) +
+    await ask(deps, sized.filter((q) => !isClean(q.item)).slice(0, MAX_DOUBTFUL));
   return { removed, asked };
 }
 
-async function ask({ sql, now, post }: CleanupDeps, questions: Candidate[]): Promise<number> {
+async function ask({ sql, now, post }: CleanupDeps, questions: Removed[]): Promise<number> {
   if (questions.length === 0) return 0;
   const card: CleanupRequest[] = [];
-  for (const q of questions) {
+  for (const { item: q, kb } of questions) {
     const [row] = await sql<CleanupRequest[]>`
       INSERT INTO cleanup_requests (kind, project, repo, path, reasons, head, size_kb, seen_at)
-      VALUES (${q.kind}, ${q.project}, ${q.repo}, ${q.path}, ${q.reasons.join("; ")}, ${q.head}, ${await sizeKb(q.path)}, ${now})
+      VALUES (${q.kind}, ${q.project}, ${q.repo}, ${q.path}, ${q.reasons.join("; ")}, ${q.head}, ${kb}, ${now})
       RETURNING *
     `;
     card.push(row!);
@@ -230,62 +262,77 @@ async function ask({ sql, now, post }: CleanupDeps, questions: Candidate[]): Pro
 }
 
 /**
- * Record a tap. An approval and its command are one transaction, and only an
- * open request can be answered, so a tap delivered twice deletes once.
+ * Record a tap. An approval and its command are one transaction, and only open
+ * requests can be answered, so a tap delivered twice deletes once.
  */
 export async function decideCleanup(
   sql: postgres.Sql,
   id: number,
-  approve: boolean,
+  action: "cleanup_rm" | "cleanup_keep" | "cleanup_all",
 ): Promise<{ decided: boolean; card: CleanupRequest[] }> {
-  const decided = await sql.begin(async (tx) => {
-    const rows = await tx`
-      UPDATE cleanup_requests SET status = ${approve ? "approved" : "kept"}, decided_at = now()
-      WHERE id = ${id} AND status = 'open' RETURNING id
-    `;
-    if (rows.length === 0) return false;
-    if (approve) {
-      await tx`INSERT INTO admin_commands (command, payload) VALUES ('cleanup_remove', ${tx.json({ requestId: id })})`;
-    }
-    return true;
-  });
   const [row] = await sql<CleanupRequest[]>`SELECT * FROM cleanup_requests WHERE id = ${id}`;
-  return { decided, card: row ? await cardOf(sql, row) : [] };
+  if (!row) return { decided: false, card: [] };
+  // "All" is offered only for clean folders and must not reach any other.
+  const ids = action === "cleanup_all" ? (await cardOf(sql, row)).filter(isClean).map((r) => r.id) : [id];
+
+  const decided = await sql.begin(async (tx) => {
+    const rows = await tx<{ id: number }[]>`
+      UPDATE cleanup_requests SET status = ${action === "cleanup_keep" ? "kept" : "approved"}, decided_at = now()
+      WHERE id = ANY(${ids}) AND status = 'open' RETURNING id
+    `;
+    if (rows.length > 0 && action !== "cleanup_keep") {
+      const requestIds = rows.map((r) => r.id);
+      await tx`INSERT INTO admin_commands (command, payload) VALUES ('cleanup_remove', ${tx.json({ requestIds })})`;
+    }
+    return rows.length > 0;
+  });
+  return { decided, card: await cardOf(sql, row) };
 }
 
-/** Delete an approved folder, unless it is no longer what was approved. */
+/** Delete approved folders, except those that are no longer what was approved. */
 export async function removeApproved(
   deps: Omit<CleanupDeps, "post">,
-  id: number,
+  ids: number[],
 ): Promise<{ ok: boolean; output: string }> {
-  const { sql, ownDir, now } = deps;
-  const [request] = await sql<CleanupRequest[]>`SELECT * FROM cleanup_requests WHERE id = ${id} AND status = 'approved'`;
-  if (!request) return { ok: false, output: `cleanup request ${id} is not approved` };
+  const { sql } = deps;
+  const requests = await sql<CleanupRequest[]>`
+    SELECT * FROM cleanup_requests WHERE id = ANY(${ids}) AND status = 'approved' ORDER BY id
+  `;
+  if (requests.length === 0) return { ok: false, output: `no approved cleanup request in ${ids.join(", ")}` };
 
-  if (!existsSync(request.path)) {
-    await settle(deps, id, "gone");
-    return { ok: true, output: `${request.path} was already gone` };
+  const output: string[] = [];
+  let ok = true;
+  for (const request of requests) {
+    const outcome = await removeOne(deps, request)
+      .catch((err): { status: RequestStatus; note: string } => ({ status: "failed", note: err?.message ?? String(err) }));
+    await setStatus(sql, request.id, outcome.status);
+    output.push(`${request.path}: ${outcome.note}`);
+    if (outcome.status === "failed" || outcome.status === "changed") ok = false;
   }
-  try {
-    let current: Candidate | null = null;
-    for await (const item of scanProject({
-      project: request.project,
-      path: request.repo,
-      inUse: await pathsInUse(sql, ownDir),
-      now: now.getTime(),
-      only: request.path,
-      onProblem: (path, message) => console.error(`[cleanup] ${path}: ${message}`),
-    })) current = item;
+  // Once, at the end: Telegram limits how often a message may be edited.
+  await redraw(deps, requests[0]!);
+  return { ok, output: output.join("\n") };
+}
 
-    if (!current || current.kind !== request.kind || current.head !== request.head || await changedSince(request.path, request.seen_at)) {
-      await settle(deps, id, "changed");
-      return { ok: false, output: `${request.path} is in use or changed since the question, not deleted` };
-    }
-    await removeCandidate(current, true);
-  } catch (err: any) {
-    await settle(deps, id, "failed");
-    return { ok: false, output: `${request.path}: ${err?.message ?? err}` };
+async function removeOne(
+  { sql, ownDir, now }: Omit<CleanupDeps, "post">,
+  request: CleanupRequest,
+): Promise<{ status: RequestStatus; note: string }> {
+  if (!existsSync(request.path)) return { status: "gone", note: "was already gone" };
+
+  let current: Candidate | null = null;
+  for await (const item of scanProject({
+    project: request.project,
+    path: request.repo,
+    inUse: await pathsInUse(sql, ownDir),
+    now: now.getTime(),
+    only: request.path,
+    onProblem: (path, message) => console.error(`[cleanup] ${path}: ${message}`),
+  })) current = item;
+
+  if (!current || current.kind !== request.kind || current.head !== request.head || await changedSince(request.path, request.seen_at)) {
+    return { status: "changed", note: "in use or changed since the question, not deleted" };
   }
-  await settle(deps, id, "removed");
-  return { ok: true, output: `deleted ${request.path}` };
+  await removeCandidate(current, true);
+  return { status: "removed", note: "deleted" };
 }

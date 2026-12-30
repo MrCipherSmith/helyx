@@ -875,9 +875,9 @@ async function processCommand(row: { id: bigint; command: string; payload: any }
       }
 
       case "cleanup_remove":
-        // Only an id: what to delete, and whether it was approved, is read from
-        // the row the operator answered.
-        result = await runApprovedCleanup(sql, Number(payload.requestId));
+        // Only ids: what to delete, and whether it was approved, is read from the
+        // rows the operator answered.
+        result = await runApprovedCleanup(sql, (payload.requestIds as unknown[]).map(Number));
         break;
 
       case "supervisor_ack":

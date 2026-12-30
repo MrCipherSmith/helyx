@@ -2633,9 +2633,9 @@ const postCleanup = (sql: postgres.Sql): Post => async (text, keyboard) => {
     : { disable_notification: true });
 };
 
-/** For the `cleanup_remove` command behind the 🗑 button. */
-export function runApprovedCleanup(sql: postgres.Sql, requestId: number): Promise<{ ok: boolean; output: string }> {
-  return removeApproved({ sql, ownDir: BOT_DIR, now: new Date(), edit: editCleanupCard }, requestId);
+/** For the `cleanup_remove` command behind the 🗑 buttons. */
+export function runApprovedCleanup(sql: postgres.Sql, requestIds: number[]): Promise<{ ok: boolean; output: string }> {
+  return removeApproved({ sql, ownDir: BOT_DIR, now: new Date(), edit: editCleanupCard }, requestIds);
 }
 
 // --- Loop 11: a review nobody asked for ---

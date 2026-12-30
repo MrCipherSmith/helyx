@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { databaseAvailable, provisionTestDatabase, type TestDatabase } from "../fixtures/test-db.ts";
-import { isRebuilt, parseStatus, scanProject, type Candidate } from "../../utils/workspace-scan.ts";
+import { isRebuilt, OUTSIDE, parseStatus, removeCandidate, scanProject, type Candidate } from "../../utils/workspace-scan.ts";
 import {
   cleanWorkspaces,
   decideCleanup,
@@ -60,7 +60,7 @@ function newRepo(): void {
   repo = join(base, "demo");
   git(base, "init", "-q", "--bare", "-b", "main", "origin.git");
   git(base, "init", "-q", "-b", "main", "demo");
-  put(join(repo, ".gitignore"), "node_modules/\n.env\n*.pem\ncoverage/\n.turbo/\n.worktrees/\n.claude/\n");
+  put(join(repo, ".gitignore"), "node_modules\n.env\n*.pem\ncoverage/\n.turbo/\n.worktrees/\n.claude/\n");
   put(join(repo, "a.txt"));
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "first");
@@ -79,6 +79,38 @@ describe("what may go without asking", () => {
     put(join(dir, ".env"), "KEY=1");
     put(join(dir, "node_modules", "pkg", "index.js"));
 
+    expect(await verdictOf(dir)).toEqual(["remove", ""]);
+  });
+
+  test("a linked node_modules: the link goes, the packages stay", async () => {
+    const dir = tree("linked");
+    put(join(repo, "node_modules", "pkg", "index.js"));
+    symlinkSync(join(repo, "node_modules"), join(dir, "node_modules"));
+
+    const [item] = await scan();
+    expect([item!.path, item!.verdict]).toEqual([dir, "remove"]);
+    await removeCandidate(item!, false);
+    expect([existsSync(dir), existsSync(join(repo, "node_modules", "pkg", "index.js"))]).toEqual([false, true]);
+  });
+
+  test("changes only in files keryx writes again, tracked or new", async () => {
+    const graph = join(".metaproject", "data", "gdgraph");
+    put(join(repo, graph, "artifacts", "summary.md"), "old");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "graph");
+    git(repo, "push", "-q");
+    const dir = tree("graph");
+    put(join(dir, graph, "artifacts", "summary.md"), "new");
+    put(join(dir, graph, ".provenance.json"));
+
+    const [item] = await scan();
+    expect([item!.verdict, item!.generated.length]).toEqual(["remove", 2]);
+    await removeCandidate(item!, false);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  test("a review checkout inside .metaproject", async () => {
+    const dir = tree("review", join(repo, ".metaproject", "data", "review", "pr-1", "head"));
     expect(await verdictOf(dir)).toEqual(["remove", ""]);
   });
 
@@ -181,7 +213,7 @@ test("a worktree outside the agent folders is asked about", async () => {
   const home = join(import.meta.dir, `.cleanup-sibling-${process.pid}`);
   try {
     const dir = tree("sibling", home);
-    expect(await verdictOf(dir)).toEqual(["ask", "лежит не в папке для агентов"]);
+    expect(await verdictOf(dir)).toEqual(["ask", OUTSIDE]);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -193,7 +225,7 @@ test("status output: a rename's old name is not a second file", () => {
 
 test("only whole build folders count as rebuilt", () => {
   expect(["a/dist/", "x.log", ".metaproject/data/health/history/"].every(isRebuilt)).toBe(true);
-  expect(["dist/key.pem", ".env", "data/", "downloads/"].some(isRebuilt)).toBe(false);
+  expect(["dist/key.pem", ".env", "data/", ".metaproject/", ".metaproject/data/review/", ".metaproject/data/memory/entries/"].some(isRebuilt)).toBe(false);
 });
 
 test("text from a repository cannot break the card", () => {
@@ -259,14 +291,14 @@ describe.skipIf(!reachable)("the daily run", () => {
     await cleanWorkspaces(deps());
     const [request] = await requests();
 
-    expect((await removeApproved(deps(), request!.id)).ok).toBe(false); // not approved yet
-    expect((await decideCleanup(db.sql, request!.id, true)).decided).toBe(true);
-    expect((await decideCleanup(db.sql, request!.id, true)).decided).toBe(false);
+    expect((await removeApproved(deps(), [request!.id])).ok).toBe(false); // not approved yet
+    expect((await decideCleanup(db.sql, request!.id, "cleanup_rm")).decided).toBe(true);
+    expect((await decideCleanup(db.sql, request!.id, "cleanup_rm")).decided).toBe(false);
     const commands = await db.sql`SELECT payload FROM admin_commands WHERE command = 'cleanup_remove'`;
-    expect(commands.map((c) => c.payload)).toEqual([{ requestId: request!.id }]);
+    expect(commands.map((c) => c.payload)).toEqual([{ requestIds: [request!.id] }]);
 
     // The question was asked on the moved clock, so nothing here is newer than it.
-    expect(await removeApproved(deps(9), request!.id)).toEqual({ ok: true, output: `deleted ${dir}` });
+    expect(await removeApproved(deps(9), [request!.id])).toEqual({ ok: true, output: `${dir}: deleted` });
     expect(existsSync(dir)).toBe(false);
     expect(edits.at(-1)).toContain("удалено");
   });
@@ -279,18 +311,45 @@ describe.skipIf(!reachable)("the daily run", () => {
     await db.sql`UPDATE cleanup_requests SET seen_at = now()`;
     await Bun.sleep(20);
     put(join(dir, "notes.md"), "new work");
-    await decideCleanup(db.sql, request!.id, true);
+    await decideCleanup(db.sql, request!.id, "cleanup_rm");
 
-    expect((await removeApproved(deps(16), request!.id)).ok).toBe(false);
+    expect((await removeApproved(deps(16), [request!.id])).ok).toBe(false);
     expect(existsSync(dir)).toBe(true);
     expect((await requests())[0]!.status).toBe("changed");
+  });
+
+  test("clean worktrees elsewhere are one card, answered with one tap", async () => {
+    const home = join(import.meta.dir, `.cleanup-group-${process.pid}`);
+    try {
+      const [keep, one, two] = ["keep", "one", "two"].map((name) => tree(name, join(home, name)));
+      const dirty = tree("dirty");
+      put(join(dirty, "notes.md"));
+      await cleanWorkspaces(deps());
+      // One "all" row and one row of pins; then the doubtful folder on its own card.
+      expect(posts.map((p) => p.buttons)).toEqual([2, 1]);
+
+      const rows = await requests();
+      const id = (path: string) => rows.find((r) => r.path === path)!.id;
+      await decideCleanup(db.sql, id(keep!), "cleanup_keep");
+      await decideCleanup(db.sql, id(one!), "cleanup_all");
+      const [command] = await db.sql`SELECT payload FROM admin_commands WHERE command = 'cleanup_remove'`;
+      expect((await removeApproved(deps(9), command!.payload.requestIds)).ok).toBe(true);
+
+      expect([keep!, one!, two!, dirty].map((d) => existsSync(d))).toEqual([true, false, false, true]);
+      expect(edits.length).toBe(1);
+
+      // The same button never reaches a folder with something to lose.
+      expect((await decideCleanup(db.sql, id(dirty), "cleanup_all")).decided).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("a kept folder stays, even once it would pass every check", async () => {
     const dir = tree("dirty");
     put(join(dir, "notes.md"));
     await cleanWorkspaces(deps());
-    await decideCleanup(db.sql, (await requests())[0]!.id, false);
+    await decideCleanup(db.sql, (await requests())[0]!.id, "cleanup_keep");
     rmSync(join(dir, "notes.md"));
 
     await cleanWorkspaces(deps());
