@@ -10,7 +10,7 @@ The simplest setup — run everything locally, connect one project at a time.
 
 ```bash
 # 1. Start the bot (if not already running)
-helyx docker-start
+helyx bot-start
 
 # 2. Open your project and connect
 cd ~/my-project
@@ -30,7 +30,7 @@ Stop with `Ctrl+C`. Connect a different project at any time by running `helyx co
 Same as above, but with live progress monitoring in Telegram:
 
 ```bash
-helyx docker-start
+helyx bot-start
 cd ~/my-project
 helyx connect . --tmux
 ```

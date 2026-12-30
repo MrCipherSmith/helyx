@@ -14,7 +14,9 @@
 
 ## ✅ Implemented
 
-### v1.54.0 (Latest) — Distribution Fixes & a Clean Dashboard Lint
+Releases after v1.54.0 are described in [CHANGELOG.md](../CHANGELOG.md) and in [release notes](release/).
+
+### v1.54.0 — Distribution Fixes & a Clean Dashboard Lint
 
 - **The installer stopped shipping a three-month-old checkout** — `install.sh` resolves its version from the GitHub API's `releases/latest`, and releases had stopped at v1.47.0 on 2 May while six tags shipped past it. Every `curl … | bash` from the README cloned v1.47.0 and then pulled the `:latest` image built from v1.53.0: current image, May sources, May `docker-compose.yml`. Releases now exist for v1.48.0, v1.49.0, v1.52.0 and v1.53.0, so the API answers with the tag that was actually released
 - **The pulled image is found wherever the install lands** — the `bot` service had no `image:` key, so Compose derived the name from the project, which is the install directory. The default `~/helyx` produces `helyx-bot` and matches what `install.sh` tags; `HELYX_DIR=~/my-bot`, which the README documents, produces `my-bot-bot` and silently discards the 1.3 GB just downloaded in favour of a local build. The service now names its image, overridable via `HELYX_IMAGE` (`c1f8c0b`)

@@ -2,6 +2,8 @@
 
 This guide covers everything from buying a domain to making your local bot accessible via HTTPS.
 
+**You may not need this.** By default the bot uses polling: it asks Telegram for updates itself and needs no domain, tunnel or open port. Set up a tunnel only for webhook mode or for the Mini App, which Telegram opens over public HTTPS.
+
 ---
 
 ## Phase 1: Domain Setup (Namecheap Example)
@@ -108,14 +110,14 @@ Once the tunnel is active, switch the bot from polling to webhook:
 
 2. **Rebuild the bot:**
    ```bash
-   helyx restart
+   helyx bot-restart
    # or: docker compose up -d --build bot
    ```
 
 3. **Verify:**
    ```bash
    # Check logs for "webhook registered at ..."
-   helyx logs
+   helyx bot-logs
 
    # Check webhook status via Telegram API
    curl -s https://api.telegram.org/bot<TOKEN>/getWebhookInfo | jq .
@@ -139,3 +141,13 @@ The first command should print:
 ```
 
 Send a message to your bot in Telegram — it should respond through the webhook.
+
+---
+
+## Going back to polling
+
+Do this **before** you remove the hostname or stop the tunnel. In webhook mode Telegram has no other way to reach the bot, so it goes silent as soon as the address stops working.
+
+1. Set `TELEGRAM_TRANSPORT=polling` in `.env`.
+2. Run `docker compose up -d bot`. The bot removes the webhook when it starts polling.
+3. Check that `helyx bot-logs` shows `is running (polling)`, then remove the hostname.

@@ -138,11 +138,15 @@ Edit `.env`. The variables below are required or commonly needed:
 | `OLLAMA_PROXY_ENABLED` | Optional | Starts `scripts/ollama-proxy.ts` on the host, which lets a project run **Claude Code itself** against the local Ollama — register `http://127.0.0.1:3458` as a Custom provider in `/providers`. Off by default; see `docs/requirements/ollama-provider-2026-08-07/`. |
 | `OLLAMA_PROXY_PORT` | Optional | Where that proxy listens. Default: `3458`. Change it and the `providers` row must change with it. |
 | `OLLAMA_PROXY_MODEL` | Optional | Which Ollama model the proxy runs. Empty means `OLLAMA_CHAT_MODEL`. |
+| `SUMMARIZE_API_KEY`, `SUMMARIZE_API_MODEL`, `SUMMARIZE_API_BASE_URL` | Optional | OpenAI-compatible API for summaries and memory deduplication. See [Memory](../../guides/memory.md#auto-summarization). |
+| `GIGA_ASR_MODEL_DIR` | Optional | Local GigaAM-v4 for Russian voice messages, tried first. See [Voice Conversations](../../guides/voice.md#voice-providers). |
 | `GROQ_API_KEY` | Optional | Enables fast cloud-based Whisper transcription for voice messages. Free at [console.groq.com](https://console.groq.com). |
 | `TTS_PROVIDER` | Optional | `auto` \| `piper` \| `yandex` \| `none`. Default: `auto`. `kokoro`, `openai` and `groq` still work when named, but are being phased out. |
 | `PORT` | Optional | HTTP port for the MCP server and dashboard. Default: `3847`. |
+| `TELEGRAM_TRANSPORT` | Optional | `polling` (default) or `webhook`. |
 | `TELEGRAM_WEBHOOK_SECRET` | Conditional | Required in webhook mode (`TELEGRAM_TRANSPORT=webhook`). Generate: `openssl rand -hex 32`. |
-| `SUPERVISOR_CHAT_ID` | Optional | Telegram chat ID for supervisor alerts. |
+| `SUPERVISOR_CHAT_ID` | Optional | Telegram chat ID for supervisor alerts. The morning digest and the workspace cleanup need it too. |
+| `MORNING_DIGEST_AT`, `WORKSPACE_CLEANUP_AT` | Optional | Host time, `HH:MM`, or `off`. Defaults: `09:00` and `09:30`. |
 | `HOST_PROJECTS_DIR` | Optional | Directory on the host containing your project directories. Mounted read-only into Docker. Default: `$HOME/bots`. |
 | `KNOWLEDGE_BASE` | Optional | Path to a directory with an `AGENTS.md` catalog (enables `/skills` and `/rules` commands). |
 
@@ -353,9 +357,11 @@ bun cleanup/runner.ts
 
 | Task | Command |
 |---|---|
-| Start all tmux sessions | `helyx up` |
+| Start tmux sessions | `helyx up` |
 | Stop all tmux sessions | `helyx down` |
 | Restart all sessions (bounce) | `helyx bounce` |
+| Apply new code everywhere | `helyx full-restart` |
+| Preview the workspace cleanup | `bun scripts/workspace-cleanup.ts` |
 | List session status | `helyx ps` |
 | Register a new project | `helyx add /path/to/project` |
 | Remove a project | `helyx remove <project-name>` |
@@ -366,7 +372,7 @@ bun cleanup/runner.ts
 | Run DB backup | `helyx backup` |
 | Restore a DB backup | `helyx restore <file>` |
 | List active sessions | `helyx sessions` |
-| Show bot health | `helyx status` |
+| Show bot health | `helyx bot-status` |
 | Re-register MCP servers | `helyx mcp-register` |
 | Run cleanup dry run | `DRY_RUN=true bun cleanup/runner.ts` |
 | Start admin daemon manually | `bun scripts/admin-daemon.ts` |
@@ -422,7 +428,7 @@ This is the response guard timer: if Claude Code does not call the `reply` MCP t
 ### Permission prompts are not appearing in Telegram
 
 The `tmux-watchdog` detects MCP permission prompts from the visible pane output. If prompts are not appearing:
-1. Verify `admin-daemon.ts` is running (it starts the watchdog): `helyx status` or check `process_health` via `/monitor` in Telegram.
+1. Verify `admin-daemon.ts` is running (it starts the watchdog): `helyx bot-status` or check `process_health` via `/monitor` in Telegram.
 2. Confirm `TELEGRAM_BOT_TOKEN` is set in `.env` (the watchdog needs it to send messages).
 3. Check that the `bots` tmux session exists: `tmux ls`.
 

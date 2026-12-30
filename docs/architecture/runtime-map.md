@@ -15,7 +15,7 @@ mistaken for each other at least once.
 | Group | Where it lives | What restarts it | What its silence means |
 |---|---|---|---|
 | **Containers** | Docker | `docker compose up -d bot` | the bot is down; Telegram gets nothing |
-| **The host daemon** | one `bun` process on the host | `full_restart`, or restart `admin-daemon.ts` | nothing watches anything; no alarms, no summaries |
+| **The host daemon** | one `bun` process on the host | `full_restart`, or `bun scripts/restart-admin-daemon.ts` | nothing watches anything; no alarms, no summaries |
 | **Sessions** | one tmux window + one `channel.ts` per project | `bun cli.ts bounce` | sessions run yesterday's code, and say nothing about it |
 | **The host proxy** | one optional `bun` process | `helyx up` (starts only) | nothing, unless a session is pointed at it |
 
@@ -51,16 +51,19 @@ when they say "the supervisor".
 copy and Docker, because it is outside the container. It also owns the restart
 lease, so two restarts cannot race.
 
-**`supervisor`** (`scripts/supervisor.ts`) — thirteen loops on their own
+**`supervisor`** (`scripts/supervisor.ts`) — eighteen loops on their own
 intervals, all inside the daemon above. Named individually because "the
 supervisor said something" is otherwise unanswerable:
 
 | Loop | Every | What it watches |
 |---|---|---|
 | session heartbeat | 60 s | a session that has stopped answering |
+| channel heartbeat | 60 s | a channel that stopped renewing its lease while the session idles |
+| process health | 30 s | the supervisor's own row in `process_health` |
 | stuck queue | 60 s | a message nobody delivered |
 | recovery check | 60 s | a session that can be brought back |
-| context pressure | 2 min | a context window filling up, and the pulse |
+| context pressure | 2 min | a context window filling up |
+| session pulse | 8 min | what the working sessions are doing |
 | unanswered messages | 2 min | a question the operator never got an answer to |
 | bot alive | 20 s | the container serving, or not |
 | error stream | 90 s | what the bot itself logged |
@@ -70,6 +73,8 @@ supervisor said something" is otherwise unanswerable:
 | scheduled review | 15 min | a branch that stopped changing |
 | idle auto-compact | 30 min | a session idle long enough to summarise |
 | reviewer health | 30 min | whether the reviewers can review |
+| morning digest | daily, `MORNING_DIGEST_AT` | who is waiting for the operator, and what each project answered |
+| workspace cleanup | daily, `WORKSPACE_CLEANUP_AT` | idle agent worktrees and caches |
 
 **`tmux-watchdog`** (`scripts/tmux-watchdog.ts`) — polls every tmux window and
 writes a pane snapshot to the session row. Note for anyone reaching for it as an
@@ -126,7 +131,7 @@ code.
 - **watcher** — one of the four things inside the daemon (`supervisor`,
   `tmux-watchdog`, `tmux-session-logger`, `host-ingress`). They are not
   processes; killing one means restarting the daemon.
-- **loop** — one of the supervisor's thirteen. Always by its name from the table
+- **loop** — one of the supervisor's eighteen. Always by its name from the table
   above.
 - **session** — the tmux window *and* its channel, together. They start and die
   together, and treating them separately is how "I restarted it" and "it is
@@ -142,10 +147,9 @@ code.
 | **stack up** | bring up whatever is down, break nothing that works |
 | **container restart** | `docker compose up -d --build bot` — new code for the bot only |
 | **bounce** | restart the sessions and their channels — new code for the session half |
-| **full restart** | both, in that order: rebuild the container, then bounce |
+| **full restart** | everything, in this order: rebuild the container, bounce, restart the daemon |
 | **channel kill** | drop the channel subprocesses without touching tmux |
 
-`bounce`, `host_restart` and `full_restart` triggered from Telegram take a file
-lease first, so a second restart is refused rather than raced. `bun cli.ts
-bounce` run by hand on the host does **not** take that lease — it is the one
-path that still needs a human to check nothing else is restarting.
+`bounce`, `host_restart` and `full_restart` take a file lease first, so a second
+restart is refused rather than raced. `bun cli.ts bounce` and `bun cli.ts
+full-restart` run by hand on the host take the same lease.

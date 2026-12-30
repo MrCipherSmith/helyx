@@ -43,11 +43,13 @@ Configure TTL via env vars: `MEMORY_TTL_FACT_DAYS`, `MEMORY_TTL_SUMMARY_DAYS`, e
 When new memories are saved (via `/remember` or work summaries), the system does **not** blindly insert. Instead:
 
 1. Vector search finds top-K similar existing memories (`MEMORY_RECONCILE_TOP_K`, default: 5)
-2. Claude Haiku compares the new memory against similar ones
+2. A remote model compares the new memory against similar ones
 3. Decides: `ADD` / `UPDATE` / `DELETE` / `NOOP`
 4. Executes only the necessary operation
 
 This prevents memory from accumulating duplicates over time.
+
+**Which model decides:** Claude Haiku with `ANTHROPIC_API_KEY`; otherwise the `SUMMARIZE_API_*` model; otherwise Google AI or OpenRouter. The local Ollama model is never asked, because the answer can delete or overwrite a memory.
 
 **Config:**
 ```env
@@ -60,7 +62,7 @@ MEMORY_RECONCILE_TOP_K=5           # How many similar memories to compare
 - `Updated #38` — existing memory updated
 - `Already known (#38)` — no change needed
 
-**Fallback:** If Ollama or Claude API is unavailable, falls back to plain insert with no data loss.
+**Fallback:** If Ollama is unavailable, or no remote model is configured or answers, the memory is saved as it is. Nothing is lost, but duplicates are possible.
 
 ---
 
@@ -68,10 +70,20 @@ MEMORY_RECONCILE_TOP_K=5           # How many similar memories to compare
 
 When a session becomes idle (15 min) or disconnects, the recent conversation is summarized:
 
-1. Messages are sent to Claude for summarization
+1. Messages are sent to a model for summarization (see below)
 2. Summary is structured: `[DECISIONS][FILES][PROBLEMS][PENDING][CONTEXT]`
 3. Summary is embedded and saved as a `project_context` memory
 4. Raw messages are archived with a TTL (`ARCHIVE_TTL_DAYS`, default: 30 days)
+
+**Which model summarizes**, in this order:
+
+1. `SUMMARIZE_API_KEY` + `SUMMARIZE_API_MODEL` — any OpenAI-compatible API. `SUMMARIZE_API_BASE_URL` selects it (OpenRouter by default)
+2. `SUMMARIZE_MODEL` — a local Ollama model
+3. The main LLM provider (`ANTHROPIC_API_KEY`, Google AI, OpenRouter or Ollama)
+
+Text for `SUMMARIZE_API_*` is scanned for secrets with `keryx` first. If the scan finds one or cannot run, that text goes to no remote model; a local model may still summarize it. The Docker image includes `keryx`; on the host, where the supervisor also makes summaries, install it yourself.
+
+After changing any `SUMMARIZE_*` value, recreate the bot container (`docker compose up -d bot`) and restart the admin daemon (`bun scripts/restart-admin-daemon.ts`), because both make summaries.
 
 This means that when you start a new session on the same project, Claude loads the last project context summary as system context — providing a briefing without replaying all raw messages.
 

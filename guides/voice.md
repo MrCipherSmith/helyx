@@ -10,7 +10,7 @@ One of the most distinctive features of Helyx: you can have a **full voice conve
 
 Record a voice message in Telegram and send it to your session topic. The bot:
 
-1. Transcribes it using **Groq Whisper** (~200ms, free) or local Whisper fallback
+1. Transcribes it using **Groq Whisper** (~200ms, free) or local Whisper fallback; with `GIGA_ASR_MODEL_DIR` set, local **GigaAM-v4** goes first
 2. Forwards the text to Claude CLI as your message
 3. Shows a "recording voice..." indicator while Claude's reply is being synthesized
 
@@ -64,6 +64,8 @@ A recap can run long. The text of the recap is never cut for this — it is sent
 | **GigaAM per message** | `GIGA_ASR_ENGINE` | Off until set; then second. Slower: the model loads for every message |
 | **Groq Whisper** | `GROQ_API_KEY` | First unless GigaAM is set up; ~200ms, free tier at [console.groq.com](https://console.groq.com) |
 | **Local Whisper** | auto-detected | Fallback; slower, runs on device |
+
+The first voice message after a pause waits while GigaAM loads, which can take tens of seconds on a CPU-only host; later ones are fast. To avoid the wait, raise `GIGA_ASR_IDLE_MINUTES` (`1440` keeps the model for a day) at the cost of about 1.1 GB of memory. A path in `GIGA_ASR_MODEL_DIR` is as the bot container sees it: the projects folder is `/host-projects` there.
 
 ### Synthesis (text → speech)
 

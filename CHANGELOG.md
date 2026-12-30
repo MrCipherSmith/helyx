@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.61.0
 
 ### feat: daily cleanup of old worktrees and caches
 
@@ -20,6 +20,14 @@ agents leave in projects.
 - Branches and stashes are never deleted.
 
 `bun scripts/workspace-cleanup.ts` prints what would happen and deletes nothing. Uses migration 62.
+
+### fix: a session started by hand no longer writes to a project's topic
+
+Claude Code's hooks fire for every session on the machine, and helyx matched them to a project by folder. So
+a `claude` started by hand in a project's folder sent its answers to that project's topic, had them spoken,
+closed the turn of helyx's own session there, and sent its questions to Telegram. Now only sessions that
+helyx started (`helyx up`, `run`, `open` or the bot) do that. A `claude -p` run by such a session does not
+either. Project facts are still saved from every session.
 
 ### docs: neutral project names in examples
 

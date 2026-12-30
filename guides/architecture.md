@@ -72,6 +72,8 @@ helyx/
 │   ├── provider-service.ts  # ProviderService — Anthropic-compatible provider backends
 │   ├── reviewer-service.ts  # ReviewerService — code-review provider orchestration
 │   ├── ask-question.ts      # AskUserQuestion hook backing: register, ask, wait, answer
+│   ├── morning-digest.ts    # The daily digest message
+│   ├── workspace-cleanup.ts # Daily cleanup of agent worktrees and caches; asks when in doubt
 │   └── review-artifacts.ts  # persistReviewRun() — persists + prunes review output
 │
 ├── sessions/                # Session lifecycle and routing
@@ -82,11 +84,12 @@ helyx/
 ├── memory/                  # Memory and knowledge subsystems
 │   ├── db.ts                # postgres.js connection pool + migration runner
 │   ├── short-term.ts        # Sliding window cache (last 20 messages per session)
-│   ├── long-term.ts         # pgvector semantic search (recall, save, forget)
+│   ├── long-term.ts         # pgvector semantic search; rememberSmart() — LLM decides ADD/UPDATE/DELETE/NOOP
+│   ├── embeddings.ts        # Ollama embedding client
 │   ├── summarizer.ts        # Idle-timeout summarization → long-term memory
-│   ├── reconciler.ts        # Smart deduplication — LLM decides ADD/UPDATE/DELETE/NOOP
-│   ├── project-scanner.ts   # Project knowledge scan (README, entry points → facts)
-│   └── cleanup.ts           # Hourly cleanup jobs; CLEANUP_DRY_RUN=true for inspection
+│   └── project-scanner.ts   # Project knowledge scan (README, entry points → facts)
+│
+├── cleanup/                 # Hourly database cleanup; DRY_RUN=true bun cleanup/runner.ts to inspect
 │
 ├── mcp/
 │   ├── server.ts            # HTTP MCP server (Express + MCP SDK)
@@ -95,6 +98,7 @@ helyx/
 │
 ├── claude/                  # LLM client abstraction
 │   ├── client.ts            # Multi-provider client (Anthropic/Google/OpenRouter/Ollama)
+│   ├── summarize-api.ts     # Optional separate API for summaries and memory work, with the secrets scan
 │   └── prompt.ts            # Prompt composition (short-term + long-term context)
 │
 ├── adapters/                # Message delivery adapters
@@ -106,7 +110,7 @@ helyx/
 │   ├── matrix.ts            # StateMatrix load + validation rules
 │   └── store.ts             # orchestration_runs / matrix_violations persistence
 │
-├── utils/                   # 56 files — full list in docs/dev/modules.md#utils
+├── utils/                   # Shared helpers — list in docs/dev/modules.md#utils
 │   ├── files.ts             # File download + host path mapping (CONFIG.DOWNLOADS_DIR)
 │   ├── transcribe.ts        # Voice transcription (Groq / local Whisper)
 │   ├── stats.ts             # Append-only request log helper
@@ -170,10 +174,10 @@ pending ──→ approved  (terminal)
 
 ### MemoryService
 
-Wraps `reconciler.ts` — the LLM-based deduplication layer. Calling `remember()` triggers a vector search for similar memories, then asks Claude Haiku to decide:
+Wraps `rememberSmart()` in `memory/long-term.ts` — the LLM-based deduplication layer. It searches for similar memories, then asks a remote model to decide ([which one](memory.md#smart-reconciliation)):
 
 - `ADD` — new fact, insert
-- `NOOP id=N` — duplicate, skip
+- `NOOP` — duplicate, skip
 - `UPDATE id=N content="..."` — supersedes existing memory
 - `DELETE id=N` — existing memory is wrong/stale, remove
 
@@ -305,10 +309,10 @@ Claude CLI continues (if approved) or aborts tool (if rejected)
 ```
 User message or session exit
   ↓
-reconciler.ts:
+rememberSmart():
   1. Generate embedding (Ollama nomic-embed-text, 768 dims)
   2. Vector search for k=5 similar existing memories
-  3. If similarity > threshold (0.35): ask Claude Haiku → ADD/NOOP/UPDATE/DELETE
+  3. If the closest is within the distance threshold (0.35): ask a remote model → ADD/NOOP/UPDATE/DELETE
   4. Apply decision
   ↓
 memories table (pgvector):
@@ -332,10 +336,10 @@ TTL defaults by type:
 
 ## Unit Tests
 
-Pure function tests — no DB, no network, no Telegram:
+Mostly pure function tests, with no network and no Telegram. Tests that need PostgreSQL run only when `DATABASE_URL` reaches one, as in CI:
 
 ```bash
-bun test tests/unit/    # ~12s, 1902 tests across 109 files
+bun test tests/unit/    # about 2,800 tests; those that need PostgreSQL skip without it
 ```
 
 What's tested:
