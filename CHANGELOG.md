@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.60.0
+
 ### feat(voice): Russian speech from Sber, local and opt-in
 
 Text-to-speech: `GIGA_ENGINE` adds GigaEdge (`ru-giga-m01` male by default, `ru-giga-f01` female via
