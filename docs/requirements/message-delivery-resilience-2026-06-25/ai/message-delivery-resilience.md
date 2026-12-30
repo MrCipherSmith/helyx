@@ -182,13 +182,13 @@ Feature: Voice message resilience on disconnected session
 
   @happy-path
   Scenario: Voice queued when session is disconnected
-    Given session "hypercape" with status "disconnected" and known session_id
-    And forum topic mapped to "hypercape"
+    Given session "my-app" with status "disconnected" and known session_id
+    And forum topic mapped to "my-app"
     When user sends voice to that topic
     Then bot calls transcribe(audioData)
-    And inserts row: message_queue{session_id=hypercape_id, delivered=false}
+    And inserts row: message_queue{session_id=my-app_id, delivered=false}
     And replies with text containing "Transcribed" AND "перезапускается"
-    When session "hypercape" status changes to "active"
+    When session "my-app" status changes to "active"
     Then poller delivers the queued row
 
   @edge-case

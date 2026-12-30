@@ -12,7 +12,7 @@
  * This replaces the old timing-based lottery where pushExpect() grabbed the
  * most recent unlinked transport and tryAutoLink() grabbed the first queued
  * expect — with 4+ concurrent CLI sessions that crossed transports between
- * projects (e.g. the deprecated CLI got linked as vantage-frontend).
+ * projects (e.g. the deprecated CLI got linked as shop-frontend).
  */
 import { sessionManager } from "../sessions/manager.ts";
 import { sql } from "../memory/db.ts";

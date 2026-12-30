@@ -2,10 +2,10 @@
  * Where the rule is stated, and that it is stated at all.
  *
  * The rule — the operator reads what goes through `reply` and nothing else —
- * used to live in whichever project CLAUDE.md happened to mention it. `arena`
+ * used to live in whichever project CLAUDE.md happened to mention it. `ml-lab`
  * hung on that: its CLAUDE.md is about models, the session answered in its
  * terminal, and the topic got a status message with no answer under it. The
- * two vantage projects carry 44 KB of rules between them and never mention the
+ * two shop projects carry 44 KB of rules between them and never mention the
  * channel either; they work by the model guessing right.
  *
  * So the rule is now on three paths into the context, and these are about

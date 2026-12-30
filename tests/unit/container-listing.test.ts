@@ -76,14 +76,14 @@ describe("listOwnedContainers", () => {
   });
 
   test("a project's own container is ours too", async () => {
-    const { run } = shell(row("vantage-backend", "vantage-backend-api-1", "Up 3 days"));
+    const { run } = shell(row("shop-backend", "shop-backend-api-1", "Up 3 days"));
 
     const listing = await listOwnedContainers(run, {
       composeProject: OURS,
-      projects: ["vantage-backend"],
+      projects: ["shop-backend"],
     });
 
-    expect(listing.containers.map((c) => c.name)).toEqual(["vantage-backend-api-1"]);
+    expect(listing.containers.map((c) => c.name)).toEqual(["shop-backend-api-1"]);
   });
 
   test("output with no listing in it is unusable, not empty", async () => {
