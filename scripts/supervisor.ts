@@ -21,6 +21,8 @@
  *                           message and no pane spinner for its staleness checks to measure.
  *  13. Morning digest     — once a day at MORNING_DIGEST_AT (host time, default 09:00, "off" disables):
  *                           who is waiting for the operator, then what each project answered.
+ *  14. Workspace cleanup  — once a day at WORKSPACE_CLEANUP_AT (host time, default 09:30, "off" disables):
+ *                           deletes stale worktrees and caches, asks about the doubtful ones.
  *
  * Alerting: Telegram topic SUPERVISOR_CHAT_ID / SUPERVISOR_TOPIC_ID (from .env).
  *           JOINBOX_TOPIC_ID (optional) — preferred fallback for stuck-message forwarding.
@@ -81,6 +83,13 @@ import { sessionFold } from "../services/fold-marker.ts";
 import { sessionLimit, limitedSessions, limitLabel, resetLabel, readLimitMarker, limitFromMarker } from "../services/limit-marker.ts";
 import { SessionPulse } from "../services/session-pulse.ts";
 import { sendMorningDigest, digestTime } from "../services/morning-digest.ts";
+import {
+  DEFAULT_CLEANUP_AT,
+  removeApproved,
+  runDailyCleanup,
+  type Edit,
+  type Post,
+} from "../services/workspace-cleanup.ts";
 import {
   sessionProblemKey,
   projectFromSessionProblemKey,
@@ -2547,14 +2556,17 @@ export function scheduledReviewDeps(
 }
 
 /**
- * Store the card and send it to the project's own topic.
+ * Send to a project's topic.
  *
  * Falls back to the supervisor topic when the project has none, and also when
  * its topic refuses the message: a deleted topic must not swallow a review.
  */
-export async function postReviewCard(sql: postgres.Sql, draft: ReviewCardDraft, topicId: number | null): Promise<void> {
-  const { card, superseded } = await createReviewCard(sql, draft);
-
+async function postToTopic(
+  sql: postgres.Sql,
+  topicId: number | null,
+  text: string,
+  extra: Record<string, unknown> = {},
+): Promise<{ chatId: string; messageId: number } | null> {
   const places: Array<{ chat: string; topic: number | null }> = [];
   if (topicId) {
     const rows = await sql`SELECT value FROM bot_config WHERE key = 'forum_chat_id'`.catch(() => []);
@@ -2563,22 +2575,29 @@ export async function postReviewCard(sql: postgres.Sql, draft: ReviewCardDraft, 
   }
   if (SUPERVISOR_CHAT_ID) places.push({ chat: SUPERVISOR_CHAT_ID, topic: SUPERVISOR_TOPIC_ID || null });
 
-  let sent = false;
   for (const { chat, topic } of BOT_TOKEN ? places : []) {
     const result = await tgPost("sendMessage", {
       chat_id: chat,
-      text: renderReviewCard(card),
+      text,
       parse_mode: "HTML",
-      reply_markup: { inline_keyboard: reviewCardKeyboard(card) },
+      ...extra,
       ...(topic ? { message_thread_id: topic } : {}),
     }).catch(() => null);
     const messageId = result?.result?.message_id;
-    if (!messageId) continue;
-    await setCardMessage(sql, card.id, chat, messageId);
-    sent = true;
-    break;
+    if (messageId) return { chatId: chat, messageId };
   }
+  return null;
+}
+
+/** Store the card and send it to the project's own topic. */
+export async function postReviewCard(sql: postgres.Sql, draft: ReviewCardDraft, topicId: number | null): Promise<void> {
+  const { card, superseded } = await createReviewCard(sql, draft);
+
+  const sent = await postToTopic(sql, topicId, renderReviewCard(card), {
+    reply_markup: { inline_keyboard: reviewCardKeyboard(card) },
+  });
   if (!sent) throw new Error("Telegram did not accept the review card");
+  await setCardMessage(sql, card.id, sent.chatId, sent.messageId);
 
   // After the new card is up, so there is never a moment with neither.
   for (const old of superseded) {
@@ -2591,6 +2610,32 @@ export async function postReviewCard(sql: postgres.Sql, draft: ReviewCardDraft, 
       reply_markup: { inline_keyboard: reviewCardKeyboard(old) },
     }).catch(() => null);
   }
+}
+
+// --- Loop 14: the workspace cleanup ---
+
+const editCleanupCard: Edit = async (chatId, messageId, text, keyboard) => {
+  await tgPost("editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text,
+    parse_mode: "HTML",
+    reply_markup: { inline_keyboard: keyboard },
+  });
+};
+
+/** To the topic of helyx itself: one place for the questions of every project. */
+const postCleanup = (sql: postgres.Sql): Post => async (text, keyboard) => {
+  const [own] = await sql<{ forum_topic_id: number | null }[]>`SELECT forum_topic_id FROM projects WHERE path = ${BOT_DIR}`;
+  // A question should be noticed; a report of what is already done can wait.
+  return postToTopic(sql, own?.forum_topic_id ?? null, text, keyboard
+    ? { reply_markup: { inline_keyboard: keyboard } }
+    : { disable_notification: true });
+};
+
+/** For the `cleanup_remove` command behind the 🗑 buttons. */
+export function runApprovedCleanup(sql: postgres.Sql, requestIds: number[]): Promise<{ ok: boolean; output: string }> {
+  return removeApproved({ sql, ownDir: BOT_DIR, now: new Date(), edit: editCleanupCard }, requestIds);
 }
 
 // --- Loop 11: a review nobody asked for ---
@@ -3203,6 +3248,21 @@ export function startSupervisor(sql: postgres.Sql, runShell: RunShell): void {
     digestTimer.unref?.();
   }, 55_000);
 
+  // Loop 14: the workspace cleanup — looks at the clock every 60s, runs once a day.
+  const cleanupAt = digestTime(process.env.WORKSPACE_CLEANUP_AT, DEFAULT_CLEANUP_AT, "WORKSPACE_CLEANUP_AT");
+  setTimeout(() => {
+    let cleanupRunning = false;
+    const cleanupTimer = setInterval(() => {
+      // Without Telegram the questions have nowhere to go.
+      if (cleanupRunning || !BOT_TOKEN || !SUPERVISOR_CHAT_ID) return;
+      cleanupRunning = true;
+      runDailyCleanup(cleanupAt, { sql, ownDir: BOT_DIR, now: new Date(), post: postCleanup(sql), edit: editCleanupCard })
+        .catch((err: any) => console.error(`[supervisor] workspace cleanup failed: ${err?.message ?? err}`))
+        .finally(() => { cleanupRunning = false; });
+    }, 60_000);
+    cleanupTimer.unref?.();
+  }, 40_000);
+
   // Loop: Recovery check — every 60s (offset 30s from session loop)
   setTimeout(() => {
     const recoveryTimer = setInterval(() => {
@@ -3231,6 +3291,6 @@ export function startSupervisor(sql: postgres.Sql, runShell: RunShell): void {
     "[supervisor] watchdog running (session+limits:60s, queue:60s, process-health:30s, voice:5min, " +
       `status:5min, idle-compact:30min/${IDLE_COMPACT_MIN}min-threshold, pulse:8min, gemma-health:10min, ` +
       "unanswered:2min, bot-alive:20s, error-stream:90s, reviewer-health:30min, " +
-      `scheduled-review:15min, morning-digest:${digestAt ?? "off"}, recovery:60s)`,
+      `scheduled-review:15min, morning-digest:${digestAt ?? "off"}, workspace-cleanup:${cleanupAt ?? "off"}, recovery:60s)`,
   );
 }

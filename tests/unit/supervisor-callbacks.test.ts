@@ -7,6 +7,7 @@ import {
   forceDeliverCallbackData,
   startByPidCallbackData,
   ackCallbackData,
+  cleanupCallbackData,
   parseSupervisorCallback,
 } from "../../utils/supervisor-callbacks.ts";
 
@@ -157,4 +158,10 @@ describe("projectFromSessionProblemKey", () => {
   test("the empty project round-trips", () => {
     expect(projectFromSessionProblemKey(sessionProblemKey(""))).toBe("");
   });
+});
+
+test("the cleanup buttons carry their request", () => {
+  expect(parseSupervisorCallback(cleanupCallbackData("cleanup_rm", 7))).toEqual({ action: "cleanup_rm", requestId: 7 });
+  expect(parseSupervisorCallback(cleanupCallbackData("cleanup_all", 9))).toEqual({ action: "cleanup_all", requestId: 9 });
+  expect(parseSupervisorCallback(cleanupCallbackData("cleanup_keep", 8))).toEqual({ action: "cleanup_keep", requestId: 8 });
 });

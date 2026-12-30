@@ -13,6 +13,7 @@ import { parseSupervisorCallback } from "../../utils/supervisor-callbacks.ts";
 import { paneLines, escapeHtml } from "../../utils/terminal.ts";
 import { beginRestartConfirmation } from "../restart-confirm.ts";
 import { isAdmin } from "../access.ts";
+import { cleanupKeyboard, decideCleanup, renderCleanupCard } from "../../services/workspace-cleanup.ts";
 
 export async function handleSupervisorCallback(ctx: Context): Promise<void> {
   // Only the configured admin chat may trigger supervisor actions.
@@ -112,6 +113,21 @@ export async function handleSupervisorCallback(ctx: Context): Promise<void> {
       ? "⏳ Перезапуск уже в очереди"
       : "✅ Запуск поставлен в очередь";
     await ctx.answerCallbackQuery({ text: replyText });
+    return;
+  }
+
+  if (parsed.action === "cleanup_rm" || parsed.action === "cleanup_keep" || parsed.action === "cleanup_all") {
+    const approve = parsed.action !== "cleanup_keep";
+    const { decided, card } = await decideCleanup(sql, parsed.requestId, parsed.action);
+    await ctx.answerCallbackQuery({
+      text: decided ? (approve ? "Удаляю" : "Оставил") : card.length ? "По этой папке уже есть решение" : "Этого вопроса больше нет",
+    });
+    if (card.length > 0) {
+      await ctx.editMessageText(renderCleanupCard(card), {
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: cleanupKeyboard(card) },
+      }).catch(() => {});
+    }
     return;
   }
 
