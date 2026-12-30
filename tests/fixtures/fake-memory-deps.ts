@@ -95,6 +95,11 @@ export async function installFakeMemoryDeps(
       deps.systems.push(system ?? "");
       return deps.response;
     },
+    generateBackground: async (prompt: string, system: string) => {
+      deps.prompts.push(prompt);
+      deps.systems.push(system);
+      return deps.response;
+    },
   }));
 
   mock.module(LONG_TERM_MODULE, () => ({

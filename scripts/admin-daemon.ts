@@ -659,19 +659,28 @@ async function processCommand(row: { id: bigint; command: string; payload: any }
         // The finisher runs whatever the build and the bounce did — it releases
         // the lease and closes the row, and a restart that failed must not hold
         // the lease for the whole expiry.
-        // `&&` between the steps and the finisher *outside* the subshell, taking
-        // its exit status: chained with `;` a failed build still ran the bounce
-        // and still closed the row as done, so a restart that never rebuilt
-        // anything reported success. Raised in review.
+        // The bounce runs only after a build that worked, and the finisher takes
+        // the exit status: a restart that never rebuilt anything once reported
+        // success. Raised in review.
         //
         // `HELYX_RESTART_LEASE_HELD=1` — this whole sequence already holds the
         // lease, taken by `claimRestart()` above. Without it, `cli.ts`'s own
         // `bounce` branch would try to take the same lease a second time and
         // refuse itself (see cli.ts, the "bounce" switch branch).
-        const shell = await runShell(
-          `nohup bash -c "(cd \\"${BOT_DIR}\\" && docker compose up -d --build bot && sleep 5 && HELYX_RESTART_LEASE_HELD=1 \\"${bunBin}\\" \\"${CLI}\\" bounce) >> /tmp/helyx-full-restart.log 2>&1; \\"${bunBin}\\" \\"${finish}\\" ${row.id} \\$? >> /tmp/helyx-full-restart.log 2>&1" &`
-        );
-        result = spawned(shell, { ok: true, deferred: true, output: "full restart running: rebuild bot → bounce sessions (log: /tmp/helyx-full-restart.log)" });
+        //
+        // The daemon goes last, after the finisher: under systemd its restart
+        // ends this pipeline too. It is skipped only when the build failed,
+        // because then nothing new was deployed; a window that did not come up
+        // is no reason to keep the supervisor on old code.
+        const daemon = resolve(import.meta.dir, "restart-admin-daemon.ts");
+        const inner =
+          `exec >> /tmp/helyx-full-restart.log 2>&1; ` +
+          `if cd '${BOT_DIR}' && docker compose up -d --build bot; then ` +
+          `sleep 5; HELYX_RESTART_LEASE_HELD=1 '${bunBin}' '${CLI}' bounce; ` +
+          `'${bunBin}' '${finish}' ${row.id} $?; '${bunBin}' '${daemon}'; ` +
+          `else '${bunBin}' '${finish}' ${row.id} 1; fi`;
+        const shell = await runShell(`nohup bash -c "${inner.replace(/[$"]/g, "\\$&")}" >/dev/null 2>&1 &`);
+        result = spawned(shell, { ok: true, deferred: true, output: "full restart running: rebuild bot → bounce sessions → restart admin-daemon (log: /tmp/helyx-full-restart.log)" });
         break;
       }
 

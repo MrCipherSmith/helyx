@@ -13,6 +13,7 @@ import {
 } from "../utils/llm-stream.ts";
 import { CONFIG } from "../config.ts";
 import { recordApiRequest } from "../utils/stats.ts";
+import { askSummarizeApi, summarizeApiConfigured } from "./summarize-api.ts";
 
 export type ContentBlock =
   | { type: "text"; text: string }
@@ -442,6 +443,37 @@ export async function generateResponse(
 }
 
 /**
+ * Whether text the secrets scan refused may still go to the main provider.
+ * Only a local one: a refusal is about the text, not about one service.
+ */
+function mainProviderIsLocal(): boolean {
+  return provider === "ollama";
+}
+
+/**
+ * Free-form background text: the summarize API when configured, otherwise the
+ * main provider. Throws when neither may be used; callers have a fallback.
+ */
+export async function generateBackground(prompt: string, system: string, operation: string): Promise<string> {
+  const api = await askSummarizeApi(system, prompt, { operation });
+  if (api.kind === "ok") return api.text;
+  if (api.kind === "withheld" && !mainProviderIsLocal()) {
+    throw new Error(`not sent to a remote model: ${api.reason}`);
+  }
+  return generateResponse([{ role: "user", content: prompt }], system, { operation });
+}
+
+/** Models asked for bare JSON often fence it anyway. */
+function parseSummaryJson(text: string): { summary: string; facts: string[] } | null {
+  const body = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  try {
+    return normalizeSummaryResult(JSON.parse(body));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Coerce an LLM-produced summary payload into the shape callers expect.
  *
  * The model is asked for `{ summary, facts: string[] }`, but at runtime it may
@@ -496,7 +528,8 @@ export const SUMMARIZE_SLOWEST_TOKENS_PER_SEC = 9.3;
 
 export async function summarizeConversation(
   messages: { role: string; content: string }[],
-  opts: { timeoutMs?: number } = {},
+  /** `timeoutMs` bounds the local model, `apiTimeoutMs` the summarize API. */
+  opts: { timeoutMs?: number; apiTimeoutMs?: number } = {},
 ): Promise<{ summary: string; facts: string[] }> {
   // A caller with a deadline of its own overrides the background default. Below
   // its own ceiling the local model simply loses and the cloud model answers,
@@ -517,6 +550,19 @@ Conversation:
 ${formatted}`;
 
   const systemPrompt = "You extract structured information from conversations. Reply only with valid JSON, no markdown.";
+
+  let withheld: string | null = null;
+  if (summarizeApiConfigured()) {
+    const api = await askSummarizeApi(systemPrompt, userPrompt, {
+      operation: "summarize",
+      timeoutMs: opts.apiTimeoutMs,
+    });
+    if (api.kind === "ok") {
+      const parsed = parseSummaryJson(api.text);
+      if (parsed) return parsed;
+    }
+    if (api.kind === "withheld") withheld = api.reason;
+  }
 
   // Use local Ollama model for summarization if configured (cheaper, offline)
   if (CONFIG.SUMMARIZE_MODEL && CONFIG.OLLAMA_URL) {
@@ -543,6 +589,10 @@ ${formatted}`;
         try { return normalizeSummaryResult(JSON.parse(text)); } catch { /* fall through to main model */ }
       }
     } catch { /* timeout or connection error — fall through to main model */ }
+  }
+
+  if (withheld !== null && !mainProviderIsLocal()) {
+    throw new Error(`summary not sent to a remote model: ${withheld}`);
   }
 
   const response = await generateResponse(

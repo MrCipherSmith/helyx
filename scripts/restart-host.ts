@@ -17,6 +17,7 @@
  * the database is what is unreachable.
  */
 
+import { adminDaemonRestartScript } from "./restart-admin-daemon.ts";
 import type { RunShell } from "./stack-up.ts";
 
 export interface RestartHostStep {
@@ -98,9 +99,7 @@ export async function restartHostHalf(
   if (restartAdminDaemon) {
     // Last, and nothing may follow it: this ends the process running these
     // steps. `--no-block` at least lets the command return before it does.
-    const daemon = await run(
-      `systemctl --user restart --no-block helyx-admin.service 2>&1 || true`,
-    );
+    const daemon = await run(adminDaemonRestartScript({ botDir, bunBin }));
     steps.push({
       name: "restart helyx-admin.service (admin-daemon + supervisor)",
       ok: daemon.ok,

@@ -189,7 +189,7 @@ Command map — use these names, do not improvise:
 | Intent | Command |
 |--------|---------|
 | Bring up whatever is down, break nothing that works | `stack_up` admin command, or 🚀 Поднять всё in `/system` |
-| Ship new code everywhere | `full_restart` admin command (rebuild bot → bounce sessions), or ♻️ Полный рестарт |
+| Ship new code everywhere | `full_restart` admin command (rebuild bot → bounce sessions → restart the admin daemon, which runs the supervisor), `bun cli.ts full-restart`, or ♻️ Полный рестарт |
 | Only the bot container | `docker compose up -d --build bot` |
 | Only the sessions | `bun cli.ts bounce`, or 🔄 Bounce |
 | One project's session | `/projects` → stop/start, or the `proj_start`/`proj_stop` admin commands |

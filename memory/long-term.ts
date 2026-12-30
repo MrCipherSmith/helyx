@@ -2,8 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { sql } from "./db.ts";
 import { embedSafe } from "./embeddings.ts";
 import { CONFIG } from "../config.ts";
-
-const anthropic = new Anthropic({ apiKey: CONFIG.ANTHROPIC_API_KEY });
+import { askSummarizeApi } from "../claude/summarize-api.ts";
 
 let _indexingCount = 0;
 export function isIndexing(): boolean { return _indexingCount > 0; }
@@ -182,17 +181,43 @@ function parseReconcileDecision(raw: string, similarIds: number[]): ReconcileDec
   throw new Error(`unparseable decision: "${s.slice(0, 100)}"`);
 }
 
-async function reconcileWithExisting(newContent: string, similar: Memory[]): Promise<ReconcileDecision> {
+/**
+ * Ask whichever remote model is configured, or null when there is none to ask.
+ *
+ * This used to call Anthropic directly, so without an Anthropic key every
+ * similar memory logged an error and was saved as a duplicate. The local
+ * fallback model is left out on purpose: the answer can delete or overwrite a
+ * memory, and a duplicate is cheaper than a wrong deletion.
+ */
+async function askReconcileModel(prompt: string): Promise<string | null> {
+  if (CONFIG.ANTHROPIC_API_KEY) {
+    const anthropic = new Anthropic({ apiKey: CONFIG.ANTHROPIC_API_KEY });
+    const response = await anthropic.messages.create({
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 100,
+      temperature: 0,
+      messages: [{ role: "user", content: prompt }],
+    });
+    return response.content[0].type === "text" ? response.content[0].text : "";
+  }
+
+  const system = "You manage a memory store. Reply with exactly one decision line.";
+  const api = await askSummarizeApi(system, prompt, { operation: "reconcile", maxTokens: 1000 });
+  if (api.kind === "ok") return api.text;
+  if (api.kind === "withheld") return null;
+
+  if (!CONFIG.GOOGLE_AI_API_KEY && !CONFIG.OPENROUTER_API_KEY) return null;
+  // Imported here because client.ts prints on import, and the channel
+  // subprocess, whose stdout is its MCP transport, imports this file.
+  const { generateResponse } = await import("../claude/client.ts");
+  return generateResponse([{ role: "user", content: prompt }], system, { operation: "reconcile" });
+}
+
+/** Null when no model could be asked: the memory is then saved as it is. */
+async function reconcileWithExisting(newContent: string, similar: Memory[]): Promise<ReconcileDecision | null> {
   const memoriesList = similar.map((m) => `[id=${m.id}] ${m.content}`).join("\n");
 
-  const response = await anthropic.messages.create({
-    model: "claude-haiku-4-5-20251001",
-    max_tokens: 100,
-    temperature: 0,
-    messages: [
-      {
-        role: "user",
-        content: `You are a memory manager. Decide how to integrate new information with existing memories.
+  const raw = await askReconcileModel(`You are a memory manager. Decide how to integrate new information with existing memories.
 
 Existing memories:
 ${memoriesList}
@@ -206,12 +231,8 @@ Rules:
 - NOOP: new info is already captured in existing memories
 
 Reply with exactly one line. No explanation.
-Examples: ADD | UPDATE id=2 content="project uses PostgreSQL 16" | DELETE id=2 | NOOP`,
-      },
-    ],
-  });
-
-  const raw = response.content[0].type === "text" ? response.content[0].text : "";
+Examples: ADD | UPDATE id=2 content="project uses PostgreSQL 16" | DELETE id=2 | NOOP`);
+  if (raw === null) return null;
   return parseReconcileDecision(raw, similar.map((m) => m.id!));
 }
 
@@ -246,14 +267,21 @@ export async function rememberSmart(memory: Memory): Promise<ReconcileResult> {
     return { action: "added", id: saved.id!, content: saved.content };
   }
 
-  const similar: Memory[] = rows.map((r) => ({ id: r.id, content: r.content, source: "api", type: memory.type }));
+  // BIGSERIAL arrives as a string, and the decision carries a number: unconverted,
+  // no id ever matched and every UPDATE was saved as a duplicate.
+  const similar: Memory[] = rows.map((r) => ({ id: Number(r.id), content: r.content, source: "api", type: memory.type }));
 
   // Step 4: LLM decision
-  let decision: ReconcileDecision;
+  let decision: ReconcileDecision | null;
   try {
     decision = await reconcileWithExisting(memory.content, similar);
   } catch (err) {
     console.log(`[memory] reconcile failed: ${(err as Error).message}, falling back to remember()`);
+    const saved = await remember(memory);
+    return { action: "added", id: saved.id!, content: saved.content };
+  }
+
+  if (!decision) {
     const saved = await remember(memory);
     return { action: "added", id: saved.id!, content: saved.content };
   }
@@ -288,6 +316,11 @@ export async function rememberSmart(memory: Memory): Promise<ReconcileResult> {
     }
 
     case "DELETE": {
+      if (!similar.some((m) => m.id === decision.id)) {
+        console.log(`[memory] reconcile: DELETE for unknown id ${decision.id}, falling back to ADD`);
+        const saved = await remember(memory);
+        return { action: "added", id: saved.id!, content: saved.content };
+      }
       await sql`DELETE FROM memories WHERE id = ${decision.id}`;
       const saved = await remember(memory);
       console.log(`[memory] reconcile: replaced #${decision.id} → added #${saved.id}`);

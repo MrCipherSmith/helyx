@@ -73,6 +73,8 @@ process.env.GIGA_ENGINE = "";
 process.env.GIGA_ASR_ENGINE = "";
 process.env.GIGA_ASR_MODEL_DIR = "";
 process.env.OPENROUTER_API_KEY = "";
+process.env.SUMMARIZE_API_KEY = "";
+process.env.SUMMARIZE_API_MODEL = "";
 
 // Cleared before anything else. The marker means "this run provisioned a
 // database"; inherited from a parent shell or a previous run it would mean

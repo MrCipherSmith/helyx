@@ -1,7 +1,7 @@
 import { sql } from "./db.ts";
 import { remember, rememberSmart } from "./long-term.ts";
 import { getCachedMessages } from "./short-term.ts";
-import { summarizeConversation, generateResponse } from "../claude/client.ts";
+import { summarizeConversation, generateBackground } from "../claude/client.ts";
 import { CONFIG } from "../config.ts";
 import { logger } from "../logger.ts";
 import { isContentTrivial, isSummaryWorthSaving, timerKey } from "../utils/memory-triage.ts";
@@ -47,9 +47,10 @@ ${workSummary.slice(0, 1000)}
 ${msgSample}`;
 
   try {
-    const response = await generateResponse(
-      [{ role: "user", content: prompt }],
+    const response = await generateBackground(
+      prompt,
       "You extract durable project knowledge. Output only fact lines, one per line. Empty output is valid.",
+      "project-facts",
     );
 
     const lines = response.split("\n").filter((l) => l.trim().length > 10 && l.trim().length <= 200);
@@ -152,6 +153,8 @@ export async function forceSummarize(
  * compaction accumulating with nothing counting them. Raised in review.
  */
 export const FOLD_SUMMARIZE_TIMEOUT_MS = 4_000;
+/** Leaves room in the same 15s race for the secrets scan on either side of the request. */
+export const FOLD_SUMMARIZE_API_TIMEOUT_MS = 6_000;
 
 export async function summarizeBeforeCompact(projectPath: string): Promise<number> {
   const rows = await sql`
@@ -169,6 +172,7 @@ export async function summarizeBeforeCompact(projectPath: string): Promise<numbe
       "manual",
       projectPath,
       FOLD_SUMMARIZE_TIMEOUT_MS,
+      FOLD_SUMMARIZE_API_TIMEOUT_MS,
     ).catch(() => null);
     if (written) summarized++;
   }
@@ -199,6 +203,7 @@ async function trySummarize(
   trigger: "idle" | "overflow" | "manual" | "disconnect",
   projectPath?: string | null,
   timeoutMs?: number,
+  apiTimeoutMs?: number,
 ): Promise<string | null> {
   // Get messages to summarize
   const rows = await sql`
@@ -231,7 +236,7 @@ async function trySummarize(
   try {
     logger.info({ sessionId, chatId, messageCount: messages.length, trigger, projectPath: projectPath ?? null }, "summarizing");
 
-    const { summary, facts: rawFacts } = await summarizeConversation(messages, { timeoutMs });
+    const { summary, facts: rawFacts } = await summarizeConversation(messages, { timeoutMs, apiTimeoutMs });
     // Defense in depth: summarizeConversation normalizes facts, but a future
     // caller or regression could still hand us undefined — guard so neither
     // `.filter` nor `.length` below throws.
@@ -357,9 +362,10 @@ ${toolText}`;
 }
 
 async function generateWorkSummary(prompt: string): Promise<string> {
-  const response = await generateResponse(
-    [{ role: "user", content: prompt }],
+  const response = await generateBackground(
+    prompt,
     "You extract structured knowledge from work sessions. Output only the requested sections.",
+    "work-summary",
   );
   return response.trim();
 }

@@ -7,7 +7,7 @@
  *   bun cli.ts start          Start bot (docker compose up)
  *   bun cli.ts stop           Stop bot (docker compose down)
  *   bun cli.ts restart        Rebuild and restart bot
- *   bun cli.ts full-restart   Rebuild bot AND bounce sessions (both halves)
+ *   bun cli.ts full-restart   Rebuild bot, bounce sessions and restart the admin daemon
  *   bun cli.ts status         Show bot health and stats
  *   bun cli.ts sessions       List active sessions
  *   bun cli.ts logs           Show bot logs
@@ -2519,7 +2519,7 @@ function help() {
     bot-restart     Rebuild and restart bot container
     bot-status      Show bot health and stats
     bot-logs        Show bot logs (follow mode)
-    full-restart    Rebuild bot container AND bounce sessions (both halves)
+    full-restart    Rebuild bot container, bounce sessions, restart admin daemon
 
   ${c.bold("Tmux (project workspaces):")}
     up [-a] [-s]    Start sessions in tmux (-a attach, -s split panes).
@@ -2650,6 +2650,12 @@ switch (command) {
         await Bun.sleep(500);
       }
       await tmuxStart();
+
+      // The supervisor lives in the admin daemon, and tmuxStart() leaves a
+      // running daemon alone. Last, because nothing here depends on it.
+      const daemon = await run(["bun", resolve(BOT_DIR, "scripts/restart-admin-daemon.ts")], { silent: true });
+      console.log(`  ${daemon.ok ? c.green("✓") : c.red("✗")} ${daemon.output.trim()}`);
+      if (!daemon.ok) process.exitCode = 1;
     } finally {
       if (!heldByCaller) releaseRestartLease();
     }
