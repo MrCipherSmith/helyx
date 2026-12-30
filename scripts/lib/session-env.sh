@@ -55,4 +55,8 @@ load_env() {
 #
 # This keeps them out of the environment every command Claude runs inherits. It
 # is not a sandbox: the files they come from belong to the same user.
-SESSION_ENV_UNSET="-u TELEGRAM_BOT_TOKEN -u DATABASE_URL -u POSTGRES_PASSWORD -u JWT_SECRET -u TELEGRAM_WEBHOOK_SECRET"
+#
+# CLAUDE_CODE_ENTRYPOINT is Claude Code's own, and an interactive session keeps an
+# inherited value: a restart run from `claude -p` would make every session look
+# like one to scripts/lib/helyx-session.sh.
+SESSION_ENV_UNSET="-u CLAUDE_CODE_ENTRYPOINT -u TELEGRAM_BOT_TOKEN -u DATABASE_URL -u POSTGRES_PASSWORD -u JWT_SECRET -u TELEGRAM_WEBHOOK_SECRET"
