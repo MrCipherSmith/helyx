@@ -4,7 +4,7 @@
 
 Helyx uses **PostgreSQL 16** with the **pgvector** extension for similarity search on long-term memory embeddings. All schema changes are managed through a custom migration framework defined entirely in `memory/db.ts` — there is no separate ORM or migration tool. Every migration runs inside an explicit transaction, and a `schema_versions` table records which versions have been applied.
 
-The current schema version is **v49**. Version numbers jump from v22 to v39 — the Skills Toolkit migrations were originally numbered v23–v27 but were renumbered v39–v43 during a rebase (commit `fe5380e`). This is intentional and documented.
+The current schema version is **v62**. Version numbers jump from v22 to v39 — the Skills Toolkit migrations were originally numbered v23–v27 but were renumbered v39–v43 during a rebase (commit `fe5380e`). This is intentional and documented.
 
 The postgres.js library is used for all queries via tagged template literals. Raw SQL (`tx.unsafe()`) is restricted to DDL that requires dynamic interpolation (HNSW index creation, trigger DDL, dedup index with WHERE clauses).
 
@@ -167,7 +167,7 @@ Created in v1; extended by v7.
 
 #### `message_queue`
 
-Created in v1; extended by v11, v19, v45, v49.
+Created in v1; extended by v11, v19, v45, v49, v55, v60.
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
@@ -182,6 +182,9 @@ Created in v1; extended by v11, v19, v45, v49.
 | `attachments` | `JSONB` | nullable | Added v11; file attachments |
 | `forwarded_at` | `TIMESTAMPTZ` | nullable | Added v45; set when the supervisor force-delivers a stuck row, so a second sweep does not forward it again |
 | `reply_context` | `JSONB` | nullable | Added v49; the Telegram message the operator was pointing at with a native reply. A column of its own rather than a key inside `attachments`, which is already two different shapes (a file array from the media handlers, an object from the voice flag) — a reply is orthogonal to what the message carries, since a photo or a voice note can be a reply too. |
+| `claimed_at` | `TIMESTAMPTZ` | nullable | Added v55; set when a channel takes the row. `delivered` becomes true only after the message was handed over |
+| `seen_at` | `TIMESTAMPTZ` | nullable | Added v60; when the message appeared in Claude Code's own transcript. NULL means "not confirmed", not "lost" |
+| `answered_at` | `TIMESTAMPTZ` | nullable | Added v60; the first reply after `seen_at` |
 
 **Indexes:** `(session_id, delivered, created_at)`, UNIQUE `(chat_id, message_id) WHERE message_id IS NOT NULL AND message_id NOT IN ('', 'tool')` (dedup, v19), and `(session_id, created_at) WHERE delivered = false AND forwarded_at IS NULL` (v45) — the partial index that makes the stuck-queue sweep cheap.
 
@@ -663,6 +666,49 @@ Created in v47; extended by v48. Carries Claude Code's own `AskUserQuestion` too
 
 ---
 
+### Workspace Cleanup
+
+#### `cleanup_requests`
+
+Created in v62. One row per folder the daily cleanup asked about. The daemon asks, the bot records the tap, and the daemon checks the folder again before deleting it.
+
+| Column | Type | Constraints | Notes |
+|---|---|---|---|
+| `id` | `SERIAL` | PRIMARY KEY | |
+| `kind` | `TEXT` | NOT NULL | `worktree` / `folder` / `cache` |
+| `project` | `TEXT` | NOT NULL | Project name |
+| `repo` | `TEXT` | NOT NULL | Main checkout the folder belongs to |
+| `path` | `TEXT` | NOT NULL | The folder |
+| `reasons` | `TEXT` | NOT NULL | Why it was not deleted without asking |
+| `head` | `TEXT` | NOT NULL DEFAULT `''` | Commit the worktree was on |
+| `size_kb` | `BIGINT` | NOT NULL DEFAULT 0 | |
+| `seen_at` | `TIMESTAMPTZ` | NOT NULL | When the folder was checked; a later change cancels an approval |
+| `status` | `TEXT` | NOT NULL DEFAULT `'open'` | `open` / `approved` / `removed` / `kept` / `changed` / `failed` / `gone` |
+| `chat_id` / `message_id` | `TEXT` / `BIGINT` | nullable | The Telegram card |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL DEFAULT now() | |
+| `decided_at` | `TIMESTAMPTZ` | nullable | |
+
+**Index:** UNIQUE `path WHERE status IN ('open', 'approved')`: one pending question per folder.
+
+---
+
+### Other Changes in v50–v61
+
+`memory/db.ts` has the full definitions and the reasons.
+
+| Version | Change |
+|---|---|
+| v50 | `permission_requests.rendered_body` |
+| v51 | `action_approval_grants`, `autonomous_actions`: approvals bound to one restart action |
+| v52, v53 | `telegram_rate_budget`: shared send budget, split into priority and background lanes |
+| v54 | `pending_replies.status` |
+| v56 | `projects.autostart`, `session_state_events`, `host_state` |
+| v57 | `providers.streams` |
+| v58, v61 | `permission_requests.always_pattern`; v61 repeats it for databases where another migration used number 58 |
+| v59 | `review_cards`, `projects.auto_review` |
+
+---
+
 ## Running Migrations
 
 ### Bootstrap
@@ -678,7 +724,7 @@ On every process start, `migrate()` in `memory/db.ts` is called. It:
 ### Adding a migration
 
 1. Append a new entry to the `migrations` array in `memory/db.ts`.
-2. Assign the next sequential version number (currently: next would be **v50**).
+2. Assign the next sequential version number (currently: next would be **v63**).
 3. Write the `up` function. Use `tx` (typed template literal) for normal DML/DDL; use `tx.unsafe()` only when dynamic interpolation is required.
 4. Optionally add a `down` function for reversible changes.
 5. Restart the process — `migrate()` will pick up and apply the new migration.

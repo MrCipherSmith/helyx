@@ -772,7 +772,7 @@ export async function handleMcpRequest(
         req.on("end", () => resolve(data));
         req.on("error", reject);
       });
-      const { transcript_path, project_path } = JSON.parse(body);
+      const { transcript_path, project_path, helyx_session } = JSON.parse(body);
       if (!transcript_path || !project_path) {
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "transcript_path and project_path required" }));
@@ -788,6 +788,9 @@ export async function handleMcpRequest(
       res.end(JSON.stringify({ ok: true }));
       mcpDeps.extractFactsFromTranscript(transcript_path as string, project_path as string)
         .catch((err) => console.error("[hooks/stop] extractFactsFromTranscript error:", err?.message));
+      // The hook fires for every session on the machine, and the target is found by
+      // folder: one started by hand would answer in the project's topic.
+      if (helyx_session !== true) return;
       mcpDeps.deliverTurnSummary(transcript_path as string, project_path as string)
         .catch((err) => console.error("[hooks/stop] deliverTurnSummary error:", err?.message));
     } catch (err: any) {

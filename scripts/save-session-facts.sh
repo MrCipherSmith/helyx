@@ -3,9 +3,13 @@
 # Registered in ~/.claude/settings.json hooks.Stop by helyx setup wizard.
 #
 # Receives JSON on stdin: { "session_id": "...", "transcript_path": "..." }
-# Calls bot API which reads transcript and extracts durable project facts.
+# Calls bot API which reads transcript and extracts durable project facts, and
+# forwards the last answer to Telegram when helyx started the session.
 
 set -euo pipefail
+
+# shellcheck source=lib/helyx-session.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/helyx-session.sh"
 
 INPUT=$(cat)
 TRANSCRIPT_PATH=$(echo "$INPUT" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('transcript_path',''))" 2>/dev/null || true)
@@ -15,9 +19,12 @@ PORT="${PORT:-3847}"
 [ -z "$TRANSCRIPT_PATH" ] && exit 0
 [ ! -f "$TRANSCRIPT_PATH" ] && exit 0
 
+HELYX_SESSION=false
+started_by_helyx && HELYX_SESSION=true
+
 # Call bot API (non-blocking, ignore errors — bot may not be running)
 curl -sf -X POST "http://localhost:${PORT}/api/hooks/stop" \
   -H "Content-Type: application/json" \
-  --data-raw "{\"transcript_path\": \"${TRANSCRIPT_PATH//\"/\\\"}\", \"project_path\": \"${PWD//\"/\\\"}\"}" \
+  --data-raw "{\"transcript_path\": \"${TRANSCRIPT_PATH//\"/\\\"}\", \"project_path\": \"${PWD//\"/\\\"}\", \"helyx_session\": ${HELYX_SESSION}}" \
   --max-time 60 \
   > /dev/null 2>&1 || true

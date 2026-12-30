@@ -183,7 +183,7 @@ Landed via `process_health` rather than the bounce-log lines originally proposed
 
 A gap not in the original list: two restarts of different names (e.g. "🔄 Bounce" then "♻️ Полный рестарт") could run concurrently, each tearing down what the other had just built, both reporting success — the per-command "already pending" check in `admin_commands` only excluded a command from itself. `utils/restart-lease.ts` closes this with a file-based mutual-exclusion lease (`O_CREAT|O_EXCL` via a staged `link`, 15-minute expiry via `LEASE_EXPIRY_MS`), taken by `claimRestart()` in `scripts/admin-daemon.ts` before `bounce`, `host_restart`, and `full_restart` spawn their detached work. A file rather than the database on purpose: the guard has to hold when the whole stack — Postgres included — is down, which is exactly when `/up` via `scripts/host-ingress.ts` is armed.
 
-Caveat worth knowing operationally: the lease is only taken by the path through `admin_commands` — Telegram buttons and `/restart_docker`, `/restart_host`. Running `bun cli.ts bounce` directly on the host bypasses admin-daemon entirely, and with it the lease, so a host-side `bounce` can still race a Telegram-triggered restart.
+At first the lease was taken only by the path through `admin_commands`, so a `bounce` from a terminal could still race a Telegram-triggered restart. Since then `bun cli.ts bounce` and `bun cli.ts full-restart` run directly on the host take the same lease, so a terminal and a Telegram button cannot race each other.
 
 ---
 

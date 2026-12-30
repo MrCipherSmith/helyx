@@ -10,7 +10,7 @@ Helyx is a durable, crash-tolerant orchestrator that exposes a Claude Code CLI s
 
 The most architecturally unusual feature is the use of the Model Context Protocol (MCP) on **both sides** of Claude Code simultaneously, using two completely different transport mechanisms for two opposite data-flow directions. One MCP server runs on the host as a stdio subprocess of Claude Code (delivering Telegram messages inward); a second MCP server runs in Docker over HTTP/SSE (receiving Claude Code tool calls outward). These two servers partially overlap in the tools they expose, so Claude Code can use whichever transport is most convenient for a given operation.
 
-The design prioritises crash tolerance throughout. Every message delivery is guarded by a `pending_replies` pre-mark pattern to prevent duplicate sends on process restart. Lease-based session ownership (TTL columns, not advisory locks) auto-expires without requiring explicit release. Permission requests are polled at 500 ms intervals and auto-denied after 10 minutes. A five-loop supervisor daemon continuously monitors session heartbeats, stuck queues, stale voice messages, and editor locks, and triggers automatic recovery by inserting commands into a `admin_commands` queue that the host-side daemon drains — keeping the Dockerised bot entirely decoupled from host shell operations.
+The design prioritises crash tolerance throughout. Every message delivery is guarded by a `pending_replies` pre-mark pattern to prevent duplicate sends on process restart. Lease-based session ownership (TTL columns, not advisory locks) auto-expires without requiring explicit release. Permission requests are polled at 500 ms intervals and auto-denied after 10 minutes. A supervisor daemon continuously monitors session heartbeats, stuck queues, stale voice messages, and editor locks, and triggers automatic recovery by inserting commands into a `admin_commands` queue that the host-side daemon drains — keeping the Dockerised bot entirely decoupled from host shell operations.
 
 ---
 
@@ -24,7 +24,7 @@ The design prioritises crash tolerance throughout. Every message delivery is gua
 | **stdio MCP Adapter** (`channel/`) | MCP stdio server | Host machine | stdio | Bridges Claude Code ↔ Telegram/DB; polls message queue; handles permission gating; drives status messages and TTS |
 | **Admin Daemon** (`scripts/admin-daemon.ts`) | Command executor | Host machine | — | Drains `admin_commands` table; executes tmux/Docker shell ops; starts watchdog and supervisor |
 | **Tmux Watchdog** (`scripts/tmux-watchdog.ts`) | Process monitor | Host machine | — | Captures Claude Code pane output every 5 s; detects stalls, editor locks, credential prompts, crashes; writes pane snapshots to DB |
-| **Session Supervisor** (`scripts/supervisor.ts`) | Health monitor | Host machine | — | Five independent loops: heartbeat checks, stuck queue alerts, voice cleanup, status broadcast, idle auto-compact |
+| **Session Supervisor** (`scripts/supervisor.ts`) | Health monitor | Host machine | — | Independent loops: heartbeat checks, stuck queue alerts, scheduled reviews, morning digest, workspace cleanup and more; all are listed in the [runtime map](../architecture/runtime-map.md) |
 | **Dashboard SPA** (`dashboard/src/`) | React admin UI | Browser | — | Full control panel: sessions, memories, projects, permissions, logs, monitor, stats |
 | **Telegram Mini App** (`dashboard/webapp/src/`) | React mini UI | Browser (Telegram) | — | Lightweight in-Telegram panel for git, permissions, timeline, sessions |
 | **Claude Code CLI** | AI agent | Host (tmux panes) | — | Consumes both MCP transports; executes coding tasks; calls tools to communicate results |
@@ -371,7 +371,7 @@ The Telegram Login Widget verification follows the official Telegram spec: the s
 - **Validation**: Zod schemas in `config.ts` (Docker-side) and `ChannelEnvSchema` in `channel/index.ts` (host-side). Both fail fast on startup if required vars are missing.
 - **Secrets**: environment variables only; `.env` file is loaded by `channel.ts` and `admin-daemon.ts` at startup, skipping keys already set in the shell environment.
 - **Per-project config**: `~/.claude/projects/<encoded-path>/settings.local.json` stores per-project auto-approve patterns. The Docker container mounts the host `~/.claude/` directory via `HOST_CLAUDE_CONFIG`.
-- **DB migrations**: `memory/db.ts` validates the migration registry for uniqueness and strictly ascending version order on every startup before applying pending migrations. Current schema version: 49.
+- **DB migrations**: `memory/db.ts` validates the migration registry for uniqueness and strictly ascending version order on every startup before applying pending migrations. Current schema version: 62.
 
 ### Error Recovery
 
@@ -402,7 +402,7 @@ The Telegram Login Widget verification follows the official Telegram spec: the s
 | **No ORM** | Raw SQL via `postgres` tagged templates | Full SQL control; pgvector operators (`<=>` cosine distance, `&&` array overlap) have no ORM equivalents. |
 | **Pending replies buffer** | Pre-mark `delivered_at` before Telegram send | TOCTOU protection: if the process dies after a successful Telegram send but before the DB update, the recovery job detects `delivered_at IS NOT NULL` and skips re-delivery. |
 | **Soft deletes** | `archived_at` column on messages, permissions, memories | Enables cleanup jobs with configurable per-type TTLs without immediate data loss; allows `deliverPendingReplies` and other recovery paths to see recently deleted rows. |
-| **LLM-driven memory reconciliation** | `rememberSmart`: embed → cosine search → LLM (ADD/UPDATE/DELETE/NOOP) | Prevents semantic duplicates without exact-string matching; uses Haiku for cost efficiency on internal ops. |
+| **LLM-driven memory reconciliation** | `rememberSmart`: embed → cosine search → LLM (ADD/UPDATE/DELETE/NOOP) | Prevents semantic duplicates without exact-string matching; uses a remote model, Haiku when configured, for cost efficiency on internal ops. |
 | **Forum topic routing** | One Telegram forum topic per project | Enables parallel multi-project operation with natural context grouping; eliminates session confusion when the user works on multiple codebases simultaneously. |
 | **Response guard timer** | 5-minute fallback if `reply` is never called | Prevents indefinite user wait when Claude Code gets stuck or crashes without completing a turn. |
 | **Auxiliary LLM separation** | `utils/aux-llm-client.ts` (DeepSeek/Ollama/OpenRouter) for internal ops | Keeps voice recap costs separate from user-facing Claude Code session costs; allows cheaper models for high-frequency internal tasks. |

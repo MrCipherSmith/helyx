@@ -262,7 +262,7 @@ State machine logic is in `state-machine.ts`. Add new transitions by extending t
 
 | File | Responsibility |
 |---|---|
-| `memory/db.ts` | SQL client (`postgres` tagged templates); migration framework; all 43 migrations |
+| `memory/db.ts` | SQL client (`postgres` tagged templates); migration framework; all migrations |
 | `memory/long-term.ts` | `remember()`, `recall()`, `rememberSmart()` (LLM dedup), `forget()`, `listMemories()` |
 | `memory/short-term.ts` | `addMessage()`, `getContext()`, `getProjectHistory()`; in-memory LRU cache |
 | `memory/summarizer.ts` | `trySummarize()`, `summarizeWork()`, `extractProjectKnowledge()`, `extractFactsFromTranscript()` |
@@ -284,9 +284,11 @@ State machine logic is in `state-machine.ts`. Add new transitions by extending t
 | `DATABASE_URL` | required | PostgreSQL connection |
 | `OLLAMA_URL` | `http://localhost:11434` | Embedding backend |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | Embedding model (768-dim) |
-| `SUMMARIZE_MODEL` | `""` | Local Ollama model for summarization (falls back to Claude if empty) |
+| `SUMMARIZE_API_KEY`, `SUMMARIZE_API_MODEL` | `""` | OpenAI-compatible API for summaries, project facts and memory deduplication, tried first (`claude/summarize-api.ts`) |
+| `SUMMARIZE_API_BASE_URL` | `https://openrouter.ai/api/v1` | Its base URL |
+| `SUMMARIZE_MODEL` | `""` | Local Ollama model for summarization (falls back to the main provider if empty) |
 | `CLAUDE_MODEL` | `claude-sonnet-4-20250514` | Claude model for summarization |
-| `ANTHROPIC_API_KEY` | `""` | Used by smart reconciliation (`claude-haiku-4-5-20251001`) |
+| `ANTHROPIC_API_KEY` | `""` | Used first by smart reconciliation (`claude-haiku-4-5-20251001`); without it, `SUMMARIZE_API_*`, then Google AI or OpenRouter |
 | `SHORT_TERM_WINDOW` | `20` | Messages kept in context window |
 | `IDLE_TIMEOUT_MS` | `900000` | Idle summarization trigger (ms) |
 | `MEMORY_SIMILARITY_THRESHOLD` | `0.35` | Cosine distance cutoff for smart dedup |
@@ -323,6 +325,8 @@ None — `memory/` is the foundation layer. Other modules depend on it, not vice
 | `services/provider-service.ts` | `ProviderService` — operator-registered Anthropic-compatible backends (GLM, Kimi, DeepSeek, OpenRouter, custom); CRUD over the `providers` table, per-project provider/model selection |
 | `services/reviewer-service.ts` | `ReviewerService` — configured code-review providers (Codex, provider-model reviewers); CRUD, health checks, invoking a reviewer run |
 | `services/ask-question.ts` | Backing service for Claude Code's `AskUserQuestion` hook — `question_requests` lifecycle: create, poll for an answer, expire, format for Telegram (polls and typed answers) |
+| `services/morning-digest.ts` | The daily digest: when it is due, what it says |
+| `services/workspace-cleanup.ts` | The daily cleanup of agent worktrees and caches: deletes what is safe, asks about the rest (`cleanup_requests`); the checks are in `utils/workspace-scan.ts` |
 | `services/review-artifacts.ts` | Persists and prunes code-review run output (`persistReviewRun`); the only place that writes review artifacts, so scheduled and manual runs both get pruning |
 
 ### Public API / Exports
@@ -538,11 +542,14 @@ Unit tests: `bun test tests/unit/tts.test.ts`, etc.
 | File | Responsibility |
 |---|---|
 | `scripts/admin-daemon.ts` | Main host daemon: drains `admin_commands` table every 2s; starts supervisor + tmux-watchdog; writes process-health heartbeats |
-| `scripts/supervisor.ts` | `startSupervisor()` — 5 monitoring loops: session heartbeat, stuck queue, voice cleanup, status broadcast, idle auto-compact |
+| `scripts/supervisor.ts` | `startSupervisor()` — the monitoring loops, listed in the [runtime map](../architecture/runtime-map.md) |
 | `scripts/tmux-watchdog.ts` | `startTmuxWatchdog()` — polls tmux panes every 5s; detects dev-channel prompt, permission prompts, stalls, open editors, credential prompts, crashes |
 | `scripts/run-cli.sh` | Auto-restart wrapper for Claude Code CLI; handles `.env` layering, tmux auto-confirm, log capture |
 | `scripts/check-claude-version.ts` | Started by `run-cli.sh` before each launch; one Telegram message per Claude Code version new to this host |
+| `scripts/restart-admin-daemon.ts` | Restarts the admin daemon; the last step of a full restart. Refuses when that would kill the tmux server |
+| `scripts/workspace-cleanup.ts` | Prints what the daily workspace cleanup would do; deletes nothing |
 | `scripts/restore-db.sh` | Loads a backup into a scratch database and swaps it in; keeps the replaced one |
+| `scripts/lib/helyx-session.sh` | How a hook tells a session helyx started from one started by hand |
 | `scripts/lib/session-env.sh` | Which variables a session is started with |
 | `scripts/backup-db.sh` | Daily `pg_dump` + gzip + 7-day rotation; runs inside the postgres container |
 | `scripts/save-session-facts.sh` | Claude Code Stop hook; POSTs transcript path to `/api/hooks/stop` |
@@ -559,7 +566,9 @@ Unit tests: `bun test tests/unit/tts.test.ts`, etc.
 | `proj_stop` | `{ name?, project_id? }` | Kill tmux windows; mark sessions inactive |
 | `bounce` | — | Detached `bun cli.ts bounce` |
 | `channel_kill` | — | `pkill bun …channel.ts` |
+| `full_restart` | — | Detached: rebuild the bot container, bounce, restart the admin daemon |
 | `docker_restart` | `{ container }` | `docker restart <container>` |
+| `cleanup_remove` | `{ requestIds }` | Delete the folders approved on a cleanup card, after checking them again |
 | `restart_admin_daemon` | — | Spawn new daemon; `process.exit(0)` |
 | `tmux_send_keys` | `{ project, action }` | Send Escape/interrupt/close_editor to tmux pane |
 
@@ -572,6 +581,8 @@ Unit tests: `bun test tests/unit/tts.test.ts`, etc.
 | `SUPERVISOR_CHAT_ID` | — | Alert destination |
 | `SUPERVISOR_TOPIC_ID` | `0` | Alert topic |
 | `IDLE_COMPACT_MIN` | `60` | Minutes before idle auto-compact |
+| `MORNING_DIGEST_AT` | `09:00` | Host time of the morning digest, or `off` |
+| `WORKSPACE_CLEANUP_AT` | `09:30` | Host time of the workspace cleanup, or `off` |
 
 ### How to Develop
 

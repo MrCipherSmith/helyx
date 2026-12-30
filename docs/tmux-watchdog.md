@@ -163,7 +163,7 @@ If `TELEGRAM_BOT_TOKEN` is missing:
 
 `admin-daemon` is also where `bounce`, `host_restart` and `full_restart` (`admin_commands` rows, driven from the same host process as the watchdog) claim a file-based lease before doing anything — `utils/restart-lease.ts`, `claimRestart()` in `scripts/admin-daemon.ts`. The lease is a file rather than a DB row because `/up` (`scripts/host-ingress.ts`) has to be able to check it when the whole stack, Postgres included, is down. It expires after 15 minutes; a taker that finds a lease older than that breaks it and says so in the log.
 
-`bun cli.ts bounce` run directly on the host — not through the "🔄 Bounce" button, which goes through `admin_commands` — does **not** take the lease. It bypasses `admin-daemon` entirely, so it is not excluded by, and does not exclude, a restart already running through the daemon.
+`bun cli.ts bounce` and `bun cli.ts full-restart` run directly on the host take the same lease, so a terminal and a Telegram button cannot race each other.
 
 ---
 

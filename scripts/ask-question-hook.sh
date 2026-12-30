@@ -24,6 +24,11 @@
 
 set -uo pipefail
 
+# shellcheck source=lib/helyx-session.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/helyx-session.sh"
+# Whoever started a session by hand is at its terminal: the selector belongs there.
+started_by_helyx || exit 0
+
 INPUT=$(cat)
 PORT="${PORT:-3847}"
 

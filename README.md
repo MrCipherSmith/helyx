@@ -119,7 +119,7 @@ This bot is a full **[Model Context Protocol](https://modelcontextprotocol.io) s
 ### AI & Media
 - **Standalone Mode** (optional, `/standalone`) — bot responds directly via LLM API (Anthropic / Google AI / OpenRouter / Ollama) with automatic retry on 429/5xx
 - **Codex Code Review** — OpenAI Codex CLI integration for AI-powered code review; authenticate headlessly via `/codex_setup` (device flow, no terminal needed); trigger via `/codex_review` or natural language ("review my code"); falls back to Claude's native review on quota/auth errors; model configurable via `CODEX_MODEL` env var
-- **Voice Messages** — transcription via Groq whisper-large-v3 with local Whisper as offline fallback; voice replies via Piper (local) → Yandex SpeechKit
+- **Voice Messages** — transcription via Groq whisper-large-v3 with local Whisper as offline fallback, or local GigaAM-v4 first for Russian (opt-in); voice replies via Piper (local) → Yandex SpeechKit, with an opt-in local GigaEdge voice for Russian
 - **Interactive Polls** — Claude can ask clarifying questions as native Telegram polls (`send_poll` MCP tool); you tap answers, press **Submit ✅**, and results flow back automatically as a user message; supports forum topic routing, 24h expiry, and vote retraction
 - **Image Analysis** — photos analyzed by Claude in CLI sessions; standalone mode with Anthropic API
 - **File Forwarding** — photos, documents, and videos forwarded to Claude via MCP with base64 (≤5 MB images) or file path; if sent without caption, bot asks what to do before forwarding
@@ -157,7 +157,9 @@ This bot is a full **[Model Context Protocol](https://modelcontextprotocol.io) s
 
 ### Operations
 - **Health Endpoint** — `GET /health` with DB status, uptime, active sessions
-- **Auto-Cleanup** — hourly cleanup of old queue messages, logs, stats, and all disconnected sessions; supports `CLEANUP_DRY_RUN=true` for safe inspection
+- **Morning Digest** — one message a day (`MORNING_DIGEST_AT`, 09:00 by default) in the supervisor topic: who is waiting for you, and what each project answered
+- **Workspace Cleanup** — once a day, deletes idle agent worktrees and tool caches and asks about anything doubtful; see [Workspace Cleanup](#workspace-cleanup)
+- **Auto-Cleanup** — hourly database cleanup of old queue messages, logs, stats, and all disconnected sessions; supports `CLEANUP_DRY_RUN=true` for safe inspection
 - **CLI Tool** — interactive setup wizard, session management, backup, monitoring
 - **Docker-First** — bot + PostgreSQL in Docker Compose, Ollama on host
 
@@ -165,7 +167,7 @@ This bot is a full **[Model Context Protocol](https://modelcontextprotocol.io) s
 - **Service Layer** — `services/` directory with `SessionService`, `ProjectService`, `PermissionService`, `MemoryService`, `MessageService`, `SummarizationService`; typed wrappers over raw SQL with atomic operations
 - **Zod Config Validation** — all env vars parsed and validated at startup via `config.ts`; bot exits immediately on missing required vars
 - **Structured Logging (Pino)** — JSON-structured logs throughout the codebase; `LOG_LEVEL` env var; `channelLogger` writes to stderr fd 2 for MCP stdio compatibility
-- **Unit Test Suite** — 2,430 pure unit tests across 137 files in `tests/unit/` covering session lifecycle, permission state machine, memory reconciliation, forum topic routing, status rendering, transcript parsing, and restart approval; runs in ~17s with `bun test tests/unit/`
+- **Unit Test Suite** — about 2,800 tests across 186 files in `tests/unit/` covering session lifecycle, permission state machine, memory reconciliation, forum topic routing, status rendering, transcript parsing, and restart approval; run with `bun test tests/unit/` (tests that need PostgreSQL are skipped without one)
 - **Security Defaults** — bot exits immediately at startup if `ALLOWED_USERS` is empty and `ALLOW_ALL_USERS=true` is not set; no silent open-access deployments
 - **Session State Machine** — `sessions/state-machine.ts` enforces valid status transitions (`active→inactive`, `active→terminated`, `inactive→active`); invalid transitions are blocked and logged
 
@@ -254,11 +256,12 @@ A long recap is never cut for text — it's sent whole, in one collapsed quote �
 
 `TTS_PROVIDER=auto` (the default) picks the chain by language and starts locally:
 
-**Provider chain (Russian):** Piper (local) → Yandex SpeechKit  
+**Provider chain (Russian):** GigaEdge (local, only with `GIGA_ENGINE`) → Piper (local) → Yandex SpeechKit  
 **Provider chain (English):** Piper (local)
 
 | Provider | Set in `.env` | Notes |
 |---|---|---|
+| **GigaEdge** (Sber) | `GIGA_ENGINE`, `GIGA_CACHE_DIR`, `GIGA_VOICE` | Off until set; then the first Russian voice. Local, no API key |
 | **Piper** | `PIPER_DIR`, `PIPER_MODEL_RU` / `PIPER_MODEL_EN` | First in `auto`; local offline TTS, no API key, no per-reply cost |
 | **Yandex SpeechKit** | `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` | Best Russian quality; service account needs `ai.speechkit.tts` IAM role |
 | Kokoro, Groq, OpenAI | `TTS_PROVIDER=kokoro`, `groq` or `openai` | Being phased out: used only when named here, never by `auto` |
@@ -271,7 +274,8 @@ See [Voice Conversations](guides/voice.md) for the full recap pipeline, optional
 
 | Provider | Set in `.env` | Notes |
 |---|---|---|
-| **Groq Whisper** | `GROQ_API_KEY` | Primary; ~200ms, free tier |
+| **GigaAM-v4** (Sber) | `GIGA_ASR_MODEL_DIR` | Off until set; then first. Russian, local, no API key. The model loads on the first voice message and unloads after `GIGA_ASR_IDLE_MINUTES` (15) without one |
+| **Groq Whisper** | `GROQ_API_KEY` | First unless GigaAM is set up; ~200ms, free tier |
 | **Local Whisper** | `WHISPER_URL` | HTTP ASR server (e.g. separate Docker container); offline fallback |
 
 ### Message Flows
@@ -479,7 +483,8 @@ Bot (Docker service):
   helyx bot-restart        Rebuild and restart bot
   helyx bot-status         Bot health, uptime, docker status
   helyx bot-logs           Follow bot logs
-  helyx bounce             Stop tmux + restart (quick reload)
+  helyx full-restart       Rebuild the bot, bounce sessions, restart the admin daemon
+  helyx bounce             Restart the sessions only (tmux down + up)
 
 Data:
   helyx sessions           List active sessions
@@ -489,7 +494,9 @@ Data:
   helyx cleanup [--dry-run]   Clean old queue, logs, stats (--dry-run to preview)
 
 Tmux:
-  helyx up [-a] [-s]       Start all projects in tmux (-s split panes) + admin-daemon
+  helyx up [-a] [-s]       Start projects in tmux (-a attach, -s split panes) + admin-daemon.
+                           After a reboot: autostart projects only; otherwise what was live
+  helyx up --only <name>   Start one project
   helyx down               Stop all tmux sessions + clean DB
   helyx ps                 List configured projects
   helyx add [dir] [--name] [--provider]  Register project in DB (synced with /project_add)
@@ -530,7 +537,7 @@ Connect:
 | `/interrupt` | Interrupt the active Claude session — sends Escape to the bound project's tmux pane; in a forum topic interrupts that project, in DM interrupts the active session |
 | `/btw [question]` | Ask the active session what it's doing right now via the in-CLI `/btw` overlay, without derailing its current task — the host admin-daemon opens the overlay, captures the answer, and dismisses it |
 | **System** | |
-| `/system` | System control panel. Buttons are scoped to one half or the other: 🛑 Stop / ▶️ Start / 🔄 Bounce restart **sessions only** (tmux + `channel.ts`); 🐳 Restart bot rebuilds **only the bot container**; ⚡ Kill channels kills channel MCP subprocesses; 🚀 Поднять всё starts whatever is down without touching what's running; ♻️ Полный рестарт is the only button that reaches both halves (rebuild the bot container, then bounce sessions) — code shipped in the container does not reach an already-running session until its half is bounced |
+| `/system` | System control panel. Buttons are scoped to one half or the other: 🛑 Stop / ▶️ Start / 🔄 Bounce restart **sessions only** (tmux + `channel.ts`); 🐳 Restart bot rebuilds **only the bot container**; ⚡ Kill channels kills channel MCP subprocesses; 🚀 Поднять всё starts whatever is down without touching what's running; ♻️ Полный рестарт is the only button that reaches everything (rebuild the bot container, bounce sessions, then restart the admin daemon with its supervisor) — code shipped in the container does not reach an already-running session until its half is bounced |
 | `/restart_docker` | Typed equivalent of 🐳 Рестарт контейнеров — the container half only (`docker compose up -d` → restart) |
 | `/restart_host` | Typed equivalent of 🖥 Рестарт хоста — everything outside Docker (tmux sessions, Claude, `channel.ts`, admin-daemon); does not rebuild the bot container |
 | `/monitor` | Process health dashboard — admin-daemon, supervisor, Docker containers, tmux `bots` session — with inline restart buttons, sourced from `process_health` |
@@ -691,10 +698,18 @@ ollama pull nomic-embed-text
 | `GOOGLE_AI_API_KEY` | No | Google AI API ([aistudio.google.com](https://aistudio.google.com/apikey)) |
 | `GOOGLE_AI_MODEL` | No | Google AI model (default: `gemma-4-31b-it`) |
 | `OPENROUTER_API_KEY` | No | OpenRouter API (many models available) |
-| `SUMMARIZE_API_KEY`, `SUMMARIZE_API_MODEL` | No | OpenAI-compatible API for summaries, project facts and memory deduplication, tried before the local model. Text is scanned for secrets first (needs `keryx`) |
-| `SUMMARIZE_API_BASE_URL` | No | Base URL of that API (default: `https://openrouter.ai/api/v1`) |
+| `SUMMARIZE_API_KEY`, `SUMMARIZE_API_MODEL` | No | OpenAI-compatible API for summaries, project facts and memory deduplication, tried before the local model. Text is scanned for secrets first; that needs `keryx`, which the Docker image includes but the host does not |
+| `SUMMARIZE_API_BASE_URL` | No | Base URL of that API (default: `https://openrouter.ai/api/v1`; DeepSeek: `https://api.deepseek.com`) |
+| `SUMMARIZE_MODEL` | No | Local Ollama model for summaries |
 | `OLLAMA_CHAT_MODEL` | No | Local Ollama model (default: `geekom-model-1`) |
 | `GROQ_API_KEY` | No | Voice transcription ([free](https://console.groq.com)) |
+| `GIGA_ASR_MODEL_DIR` | No | Folder with the GigaAM-v4 model: local Russian transcription, tried first. The path is as the bot container sees it |
+| `GIGA_ASR_IDLE_MINUTES` | No | Minutes without a voice message before that model leaves memory, about 1.1 GB (default: `15`) |
+| `GIGA_ENGINE`, `GIGA_CACHE_DIR`, `GIGA_VOICE` | No | Local GigaEdge voice for Russian replies; see [Voice Conversations](guides/voice.md) |
+| `TELEGRAM_TRANSPORT` | No | `polling` (default, needs no public address) or `webhook` (see [Cloudflare Tunnel](guides/cloudflare-tunnel-setup.md)) |
+| `SUPERVISOR_CHAT_ID`, `SUPERVISOR_TOPIC_ID` | No | Where supervisor alerts and the morning digest go. Without the chat id, alerts, the digest and the workspace cleanup are off |
+| `MORNING_DIGEST_AT` | No | Host time of the morning digest, `HH:MM` or `off` (default: `09:00`) |
+| `WORKSPACE_CLEANUP_AT` | No | Host time of the workspace cleanup, `HH:MM` or `off` (default: `09:30`) |
 | `GITHUB_TOKEN` | No | PAT with repo read access — enables the PRs tab in the Mini App |
 | `DATABASE_URL` | Yes | PostgreSQL connection string |
 | `POSTGRES_PASSWORD` | Yes | PostgreSQL password (required in docker-compose) |
@@ -772,8 +787,48 @@ helyx bot-start      # docker compose up -d
 helyx bot-restart    # rebuild and restart
 helyx bot-logs       # follow logs
 helyx bot-stop       # tmux down + docker compose down
-helyx bounce         # quick reload (stop tmux → wait → start)
+helyx bounce         # restart the sessions only
+helyx full-restart   # rebuild the bot, bounce sessions, restart the admin daemon
 ```
+
+The bot container and the Claude Code sessions are separate halves: `bot-restart` does not update running sessions, and `bounce` does not update the bot. After a code update use `full-restart`.
+
+### Updating
+
+Run the installer again. It moves an existing installation to the latest release (a checkout on a branch is pulled instead) and leaves `.env` alone; then apply the new code:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MrCipherSmith/helyx/main/install.sh | bash
+helyx full-restart
+```
+
+For an installation outside the default folder, set `HELYX_DIR` as you did on install. To update by hand:
+
+```bash
+helyx backup
+git fetch --tags && git checkout <version>   # a tag from the Releases page
+bun install --frozen-lockfile
+helyx mcp-register
+helyx full-restart
+```
+
+Run `full-restart` in a terminal outside the helyx tmux session: it interrupts the bot and every session. Database migrations run when the bot starts. Read the [release notes](docs/release/) first; some versions need an extra step.
+
+### Workspace Cleanup
+
+Agents leave worktrees and caches in your projects. Once a day the supervisor looks through every registered project:
+
+- **Deleted without asking:** worktrees in the folders agents use, and tool caches that git ignores, when nothing in them changed for 7 days, nothing works there, and nothing in them exists only there. A report goes to the helyx topic.
+- **Asked about:** everything doubtful, such as uncommitted files, commits on no remote, or worktrees in other places. You get at most two cards a day, with 🗑 and 📌 for each folder. Without an answer the folder stays, unless a later check finds no doubt left; 📌 is asked again after 30 days.
+- **Never deleted:** branches and stashes. A folder that changed after the question also stays.
+
+To see what it would do without deleting anything, run this in the helyx folder:
+
+```bash
+bun scripts/workspace-cleanup.ts
+```
+
+Set `WORKSPACE_CLEANUP_AT=off` to disable it.
 
 ### Database Backup
 ```bash
@@ -803,8 +858,8 @@ The backup is loaded into a scratch database and swapped in only if it loads com
 | MCP | [@modelcontextprotocol/sdk](https://github.com/modelcontextprotocol/typescript-sdk) |
 | Database | PostgreSQL 16 + [pgvector](https://github.com/pgvector/pgvector) |
 | Embeddings | [Ollama](https://ollama.ai) (nomic-embed-text) |
-| Voice ASR | [Groq](https://console.groq.com) (whisper-large-v3) + local Whisper HTTP (offline fallback) |
-| Voice TTS | Piper (local) + Yandex SpeechKit |
+| Voice ASR | [Groq](https://console.groq.com) (whisper-large-v3) + local Whisper HTTP (offline fallback); optional local GigaAM-v4 |
+| Voice TTS | Piper (local) + Yandex SpeechKit; optional local GigaEdge |
 | DB Client | [postgres](https://github.com/porsager/postgres) |
 | Dashboard | [React](https://react.dev) + [Tailwind CSS](https://tailwindcss.com) + [Vite](https://vite.dev) |
 

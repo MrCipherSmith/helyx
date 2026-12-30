@@ -264,13 +264,27 @@ describe("the Stop hook", () => {
     // can never reach the caller, and why what they are given has to be right.
     const answer = await answerTo(request({
       path: "/api/hooks/stop",
-      body: { transcript_path: "/home/altsay/.claude/projects/x/y.jsonl", project_path: "/home/altsay/bots/helyx" },
+      body: { transcript_path: "/home/altsay/.claude/projects/x/y.jsonl", project_path: "/home/altsay/bots/helyx", helyx_session: true },
     }));
 
     expect(answer.status).toBe(200);
     expect(JSON.parse(answer.body)).toMatchObject({ ok: true });
     expect(seen.facts).toEqual([{ transcript: "/home/altsay/.claude/projects/x/y.jsonl", project: "/home/altsay/bots/helyx" }]);
     expect(seen.summaries).toEqual([{ transcript: "/home/altsay/.claude/projects/x/y.jsonl", project: "/home/altsay/bots/helyx" }]);
+  });
+});
+
+describe("the Stop hook of a session helyx did not start", () => {
+  test("saves facts and sends nothing to the topic", async () => {
+    for (const helyx_session of [false, undefined, "true"]) {
+      const answer = await answerTo(request({
+        path: "/api/hooks/stop",
+        body: { transcript_path: "/home/user/.claude/projects/x/y.jsonl", project_path: "/home/user/project", helyx_session },
+      }));
+      expect(answer.status).toBe(200);
+    }
+    expect(seen.facts).toHaveLength(3);
+    expect(seen.summaries).toEqual([]);
   });
 });
 

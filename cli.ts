@@ -1255,7 +1255,7 @@ async function start(dir?: string) {
     ["claude", "--mcp-config", CHANNEL_MCP_CONFIG_PATH, "--dangerously-load-development-channels", "server:helyx-channel"],
     {
       stdout: "inherit", stderr: "inherit", stdin: "inherit", cwd: projectDir,
-      env: { ...process.env, CHANNEL_SOURCE: "local" },
+      env: { ...process.env, CHANNEL_SOURCE: "local", CLAUDE_CODE_ENTRYPOINT: undefined },
     },
   );
   await proc.exited;
@@ -2553,6 +2553,10 @@ function help() {
 }
 
 // --- Main ---
+
+// Run from inside a session, this would reach a tmux server started below, and
+// with it every window opened by hand (see scripts/lib/helyx-session.sh).
+delete process.env.CHANNEL_SOURCE;
 
 const command = process.argv[2];
 
