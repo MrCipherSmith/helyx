@@ -1248,6 +1248,20 @@ const migrations: Migration[] = [
       await tx`ALTER TABLE message_queue DROP COLUMN IF EXISTS seen_at`;
     },
   },
+  {
+    version: 61,
+    name: "permission_requests.always_pattern again — for a database where 58 was something else",
+    up: async (tx) => {
+      // An unmerged branch also numbered its migration 58, and at least one
+      // installation ran it. Only the highest version is compared, so that
+      // database never gets this file's 58, and Always would allow once without
+      // remembering. A no-op everywhere else.
+      await tx`ALTER TABLE permission_requests ADD COLUMN IF NOT EXISTS always_pattern TEXT`;
+    },
+    down: async () => {
+      // The column belongs to 58.
+    },
+  },
 ];
 
 // --- Public API ---

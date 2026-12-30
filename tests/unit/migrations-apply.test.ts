@@ -245,3 +245,47 @@ describeWithDb("applied to an empty database", () => {
     expect(begin.slice(0, 400)).toContain("INSERT INTO schema_versions");
   });
 });
+
+describeWithDb("applied to a database whose 58 came from an unmerged branch", () => {
+  let db: TestDatabase;
+
+  beforeAll(async () => {
+    db = await provisionTestDatabase({ migrate: false });
+    await runMigrations(db.sql);
+    // Put it back to 57 plus a foreign 58: same number recorded, none of the
+    // columns that this registry's 58 and later create.
+    await db.sql`DELETE FROM schema_versions WHERE version > 58`;
+    await db.sql`UPDATE schema_versions SET name = 'poll research fields' WHERE version = 58`;
+    await db.sql`ALTER TABLE permission_requests DROP COLUMN always_pattern`;
+    await db.sql`DROP TABLE review_cards`;
+    await db.sql`ALTER TABLE projects DROP COLUMN auto_review`;
+    await db.sql`DROP TRIGGER message_queue_reset_proof ON message_queue`;
+    await db.sql`DROP FUNCTION reset_message_queue_proof()`;
+    await db.sql`ALTER TABLE message_queue DROP COLUMN seen_at, DROP COLUMN answered_at`;
+  });
+
+  afterAll(async () => {
+    await db?.drop();
+  });
+
+  test("everything after 58 runs and the skipped column is added", async () => {
+    const run = await runMigrations(db.sql);
+    expect(run.from).toBe(58);
+    expect(run.to).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
+
+    const rows = await db.sql<{ col: string }[]>`
+      SELECT table_name || '.' || column_name AS col
+      FROM information_schema.columns WHERE table_schema = 'public'
+    `;
+    const present = new Set(rows.map((r) => r.col));
+    for (const col of [
+      "permission_requests.always_pattern",
+      "projects.auto_review",
+      "review_cards.findings",
+      "message_queue.seen_at",
+      "message_queue.answered_at",
+    ]) {
+      expect([col, present.has(col)]).toEqual([col, true]);
+    }
+  });
+});

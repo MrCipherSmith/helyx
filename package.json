@@ -1,6 +1,6 @@
 {
   "name": "helyx",
-  "version": "1.59.1",
+  "version": "1.60.0",
   "description": "Telegram bot that turns your phone into a Claude Code control panel — approve terminal commands, monitor multiple projects in forum topics, talk hands-free via voice",
   "keywords": ["telegram", "claude", "claude-code", "ai", "bot", "mcp", "voice", "typescript", "bun"],
   "repository": {
@@ -35,8 +35,10 @@
     "@modelcontextprotocol/sdk": "^1.12.1",
     "grammy": "^1.44.0",
     "kokoro-js": "^1.2.1",
+    "ogg-opus-decoder": "^1.7.5",
     "pino": "^10.3.1",
     "postgres": "^3.4.5",
+    "sherpa-onnx-node": "^2.0.4",
     "zod": "^4.3.6"
   },
   "devDependencies": {

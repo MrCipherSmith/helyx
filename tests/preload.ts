@@ -68,6 +68,10 @@ process.env.YANDEX_API_KEY = "test-yandex-key";
 process.env.YANDEX_FOLDER_ID = "test-folder-id";
 process.env.GROQ_API_KEY = "test-groq-key";
 process.env.OPENAI_API_KEY = "";
+// GigaEdge is opt-in per machine through .env; tests describe the chain without it.
+process.env.GIGA_ENGINE = "";
+process.env.GIGA_ASR_ENGINE = "";
+process.env.GIGA_ASR_MODEL_DIR = "";
 process.env.OPENROUTER_API_KEY = "";
 
 // Cleared before anything else. The marker means "this run provisioned a

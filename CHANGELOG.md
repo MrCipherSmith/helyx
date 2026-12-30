@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## v1.60.0
+
+### feat(voice): Russian speech from Sber, local and opt-in
+
+Text-to-speech: `GIGA_ENGINE` adds GigaEdge (`ru-giga-m01` male by default, `ru-giga-f01` female via
+`GIGA_VOICE`) as the first Russian voice, delivered as Ogg/Opus. A failed, empty or hung engine (20 s)
+falls through to Piper, then Yandex, as before. English is untouched.
+
+Speech-to-text: `GIGA_ASR_MODEL_DIR` keeps GigaAM-v4 (sherpa-onnx, punctuation and digits) resident in a
+child process, loaded on the first voice message and killed after `GIGA_ASR_IDLE_MINUTES` (15) without
+one, so its ~1.1 GB is returned (a worker thread did not return it). A 7 s phrase decodes in ~0.2 s once
+loaded, against 3-8 s through the per-message engine. Telegram's Ogg/Opus is decoded in-process because the
+container has no ffmpeg. Order: resident GigaAM, per-message engine (`GIGA_ASR_ENGINE`), Groq, Whisper.
+
+Both are off until their variables are set. Tests pin them empty so the provider-order tests do not
+depend on a machine's `.env`.
+
+### fix: "Always" on a database that ran another migration 58
+
+An unmerged branch used the same migration number, and a database that ran it
+would have skipped the column "Always" needs, without an error. Migration v61
+adds the column where it is missing.
+
 ### feat: proof that Claude got a Telegram message
 
 `delivered` in `message_queue` only ever meant "written to Claude Code's pipe".

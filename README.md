@@ -267,7 +267,7 @@ See [Voice Conversations](guides/voice.md) for the full recap pipeline, optional
 
 ### Voice Transcription (ASR)
 
-**Provider chain:** Groq whisper-large-v3 → local Whisper HTTP server
+**Provider chain:** GigaAM-v4 (local, Russian, only with `GIGA_ASR_MODEL_DIR`) → Groq whisper-large-v3 → local Whisper HTTP server
 
 | Provider | Set in `.env` | Notes |
 |---|---|---|

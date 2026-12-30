@@ -60,7 +60,9 @@ A recap can run long. The text of the recap is never cut for this — it is sent
 
 | Provider | Config | Notes |
 |---|---|---|
-| **Groq Whisper** | `GROQ_API_KEY` | Primary; ~200ms, free tier at [console.groq.com](https://console.groq.com) |
+| **GigaAM-v4** (Sber) | `GIGA_ASR_MODEL_DIR` | Off until set; then first. Russian, local, no key. Loaded on the first voice message, unloaded after `GIGA_ASR_IDLE_MINUTES` (15) |
+| **GigaAM per message** | `GIGA_ASR_ENGINE` | Off until set; then second. Slower: the model loads for every message |
+| **Groq Whisper** | `GROQ_API_KEY` | First unless GigaAM is set up; ~200ms, free tier at [console.groq.com](https://console.groq.com) |
 | **Local Whisper** | auto-detected | Fallback; slower, runs on device |
 
 ### Synthesis (text → speech)
@@ -73,11 +75,12 @@ locally:
 
 | Text | Chain |
 |---|---|
-| Russian | **Piper** (local, `PIPER_MODEL_RU`) → Yandex SpeechKit |
+| Russian | **GigaEdge** (local, only with `GIGA_ENGINE`) → **Piper** (local, `PIPER_MODEL_RU`) → Yandex SpeechKit |
 | English | **Piper** (local, `PIPER_MODEL_EN`) |
 
 | Provider | Config | Notes |
 |---|---|---|
+| **GigaEdge** (Sber) | `GIGA_ENGINE`, `GIGA_CACHE_DIR`, `GIGA_VOICE` | Off until set; then the first Russian voice. Setup steps are in `.env.example` |
 | **Piper** | `PIPER_DIR`, `PIPER_MODEL_RU` / `PIPER_MODEL_EN` | First in `auto`; runs on device, no API key, no per-reply cost |
 | **Yandex SpeechKit** | `YANDEX_API_KEY` + `YANDEX_FOLDER_ID` | Best Russian quality and the best at mixed Russian/English; second by choice, not by measurement — whoever is first is paid for on every spoken reply |
 | Kokoro, Groq Orpheus, OpenAI | `TTS_PROVIDER=kokoro`, `groq` or `openai` | Being phased out: used only when named, never by `auto`, and not offered by the setup wizard |
