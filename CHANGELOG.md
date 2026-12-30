@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### feat: summaries through a separate API, with the secrets scan
+
+`SUMMARIZE_API_KEY` and `SUMMARIZE_API_MODEL` send summaries, project facts and memory deduplication to an
+OpenAI-compatible API (`SUMMARIZE_API_BASE_URL`, OpenRouter by default). Text is scanned with `keryx` first; if
+the scan finds a secret or cannot run, nothing goes to any remote model. On failure the local
+`SUMMARIZE_MODEL` or the main provider answers, as before.
+
+### fix: memory deduplication
+
+- It called Anthropic directly, so without `ANTHROPIC_API_KEY` every similar memory logged
+  `[memory] reconcile failed` and was saved as a duplicate. It now uses the configured remote model, and
+  without one saves the memory with no error.
+- A decision to update an existing memory never matched its id and was saved as a duplicate too.
+- A decision to delete is ignored when it names a memory the model was not shown.
+
+### fix: a full restart includes the admin daemon
+
+`helyx full-restart` and ♻️ Полный рестарт left the admin daemon running, and with it the supervisor on
+old code. Both restart it as the last step, and refuse to when that would kill the tmux server.
+The first ♻️ after this update still runs the old steps, because the running daemon executes them: use
+`helyx full-restart` in a terminal once.
+
+### fix: months-old messages are no longer delivered after a restart
+
+v1.60.0 began releasing messages that a crashed channel had claimed, whatever their age, so sessions got
+messages from September. Undelivered messages older than 8 days are now listed in the project's topic
+instead. The limit is above seven days because a weekly usage limit can hold a queue that long.
+
 ## v1.60.0
 
 ### feat(voice): Russian speech from Sber, local and opt-in

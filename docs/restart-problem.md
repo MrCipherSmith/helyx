@@ -165,7 +165,7 @@ The admin daemon publishes the same ground truth — session existence, window c
 
 ### P0 — `/system` names the two halves instead of conflating them
 
-The panel used to have one "Bounce (full restart)" button. It now has 🔄 Bounce (sessions only — tmux + `channel.ts`), 🐳 Restart bot (container only), plus 🚀 Поднять всё (start whatever is down, touch nothing running) and ♻️ Полный рестарт (rebuild the bot container, then bounce sessions — the only button that reaches both halves), and typed `/restart_docker` / `/restart_host` equivalents reachable without the panel rendering correctly first. `/now` (`bot/commands/now.ts`) shipped alongside these — it reads the session's own transcript directly instead of queueing a question, so the operator has a way to check a session that the queue path can't reach if it's wedged.
+The panel used to have one "Bounce (full restart)" button. It now has 🔄 Bounce (sessions only — tmux + `channel.ts`), 🐳 Restart bot (container only), plus 🚀 Поднять всё (start whatever is down, touch nothing running) and ♻️ Полный рестарт (rebuild the bot container, bounce sessions, then restart the admin daemon — the only button that reaches everything), and typed `/restart_docker` / `/restart_host` equivalents reachable without the panel rendering correctly first. `/now` (`bot/commands/now.ts`) shipped alongside these — it reads the session's own transcript directly instead of queueing a question, so the operator has a way to check a session that the queue path can't reach if it's wedged.
 
 ### P1 — `proj_start` when `bots` is missing
 

@@ -9,6 +9,7 @@
 
 import type postgres from "postgres";
 import { channelLogger } from "../logger.ts";
+import { STALE_MESSAGE_DAYS } from "./stale-messages.ts";
 import { transitionSession, type SessionStatus } from "../sessions/state-machine.ts";
 
 export interface SessionContext {
@@ -124,12 +125,17 @@ export class SessionManager {
    * A claim has no expiry, so a channel that died between claiming a batch and
    * delivering it left those rows invisible to every later poll. Holding the
    * lease is what makes this safe: no other process is polling this session.
+   *
+   * Stale rows stay claimed; `setAsideStaleMessages` deals with them. Releasing
+   * every claim whatever its age is how September messages were delivered in
+   * December.
    */
   async releaseOrphanedClaims(): Promise<number> {
     if (!this.leaseAcquired || this.sessionId === null) return 0;
     const result = await this.ctx.sql`
       UPDATE message_queue SET claimed_at = NULL
       WHERE session_id = ${this.sessionId} AND delivered = false AND claimed_at IS NOT NULL
+        AND created_at >= now() - make_interval(days => ${STALE_MESSAGE_DAYS})
     `;
     if (result.count > 0) {
       channelLogger.warn({ sessionId: this.sessionId, count: result.count }, "released claims left by a previous channel");

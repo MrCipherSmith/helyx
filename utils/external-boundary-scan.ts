@@ -7,7 +7,8 @@
  *   E1  remote text-to-speech, and the LLM that rewrites
  *       the text for it (Yandex / Groq / OpenAI / OpenRouter)  utils/tts.ts
  *   E2  transcription (Groq)                              utils/transcribe.ts   (posture, not payload)
- *   E3  auxiliary LLM (DeepSeek / OpenRouter)             utils/aux-llm-client.ts
+ *   E3  auxiliary LLM (DeepSeek / OpenRouter)             utils/aux-llm-client.ts,
+ *       and the summarize API                             claude/summarize-api.ts
  *   E4  reviewer models                                  services/reviewer-service.ts
  *   E5  session provider                                 claude/client.ts
  *

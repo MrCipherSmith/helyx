@@ -44,6 +44,11 @@ const EnvSchema = z.object({
   // Empty means OLLAMA_CHAT_MODEL — one model to configure, not two.
   OLLAMA_PROXY_MODEL: z.string().default(""),
   SUMMARIZE_MODEL: z.string().default(""), // if set, use local Ollama model for summarization
+  // Remote API for summaries and memory work, tried before SUMMARIZE_MODEL.
+  // Off until both the key and the model are set.
+  SUMMARIZE_API_KEY: z.string().default(""),
+  SUMMARIZE_API_MODEL: z.string().default(""),
+  SUMMARIZE_API_BASE_URL: z.string().default(""),
   // Fraction of the context window at which a session is summarized before
   // Claude Code folds it. Not 0.98: summarizing needs room, and Claude Code
   // compacts ahead of the hard limit, so a threshold above that never fires.
@@ -253,6 +258,9 @@ export const CONFIG = {
   OLLAMA_PROXY_PORT: env.OLLAMA_PROXY_PORT,
   OLLAMA_PROXY_MODEL: env.OLLAMA_PROXY_MODEL,
   SUMMARIZE_MODEL: env.SUMMARIZE_MODEL,
+  SUMMARIZE_API_KEY: env.SUMMARIZE_API_KEY,
+  SUMMARIZE_API_MODEL: env.SUMMARIZE_API_MODEL,
+  SUMMARIZE_API_BASE_URL: env.SUMMARIZE_API_BASE_URL || "https://openrouter.ai/api/v1",
   CONTEXT_SUMMARY_THRESHOLD: env.CONTEXT_SUMMARY_THRESHOLD,
   EMBEDDING_MODEL: env.EMBEDDING_MODEL,
   VECTOR_DIMENSIONS: 768 as const,

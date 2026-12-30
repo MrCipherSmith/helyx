@@ -16,6 +16,8 @@ import { SessionManager, LiveOwnerExistsError } from "./session.ts";
 import { StatusManager } from "./status.ts";
 import { PermissionHandler } from "./permissions.ts";
 import { MessageQueuePoller } from "./poller.ts";
+import { setAsideStaleMessages } from "./stale-messages.ts";
+import { sendTelegramMessage } from "./telegram.ts";
 import { DeliveryProof } from "./delivery-proof.ts";
 import { SkillEvaluator } from "./skill-evaluator.ts";
 import { registerTools } from "./tools.ts";
@@ -232,6 +234,17 @@ async function main() {
     } catch (err: any) {
       channelLogger.error({ err }, "expect registration error");
     }
+  }
+
+  // After the forum config, so the notice lands in the project's topic, and
+  // before the poller, which would deliver these rows.
+  if (sessionMgr.sessionId !== null) {
+    await setAsideStaleMessages(sql, sessionMgr.sessionId, async (chatId, text) => {
+      if (!ENV.TELEGRAM_BOT_TOKEN) return false;
+      const topic = forumTopicId && chatId === forumChatId ? { message_thread_id: forumTopicId } : {};
+      const sent = await sendTelegramMessage(ENV.TELEGRAM_BOT_TOKEN, chatId, text, topic);
+      return sent.ok;
+    }).catch((err) => channelLogger.warn({ err }, "could not set aside stale messages"));
   }
 
   await permHandler.loadAutoApproveRules();
