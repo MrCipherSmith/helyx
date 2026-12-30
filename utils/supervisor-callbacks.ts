@@ -77,9 +77,15 @@ export function stackUpCallbackData(): string {
   return "sup:stack_up";
 }
 
+/** "🗑" and "📌" under a cleanup question, keyed by the `cleanup_requests` row. */
+export function cleanupCallbackData(action: "cleanup_rm" | "cleanup_keep", requestId: number): string {
+  return `sup:${action}:${requestId}`;
+}
+
 export type SupervisorCallback =
   | { action: "restart_session" | "pane" | "start_by_pid"; projectId: number }
   | { action: "force_deliver"; sessionId: number }
+  | { action: "cleanup_rm" | "cleanup_keep"; requestId: number }
   | { action: "ack"; key: string }
   | { action: "ignore" | "bounce" | "noop" | "stack_up" }
   | { action: "unknown"; raw: string };
@@ -104,6 +110,9 @@ export function parseSupervisorCallback(data: string): SupervisorCallback {
       return { action, projectId: parseInt(parts[2] ?? "0", 10) || 0 };
     case "force_deliver":
       return { action, sessionId: parseInt(parts[2] ?? "0", 10) || 0 };
+    case "cleanup_rm":
+    case "cleanup_keep":
+      return { action, requestId: parseInt(parts[2] ?? "0", 10) || 0 };
     case "ack": {
       const rest = data.slice(ACK_PREFIX.length);
       const cut = rest.lastIndexOf(":");

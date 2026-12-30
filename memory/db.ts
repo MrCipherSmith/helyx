@@ -1262,6 +1262,41 @@ const migrations: Migration[] = [
       // The column belongs to 58.
     },
   },
+  {
+    version: 62,
+    name: "cleanup_requests — folders the daily cleanup asks about before deleting",
+    up: async (tx) => {
+      // The bot and the host daemon meet here: the daemon asks, the bot records
+      // the tap, the daemon deletes. `seen_at` is when the folder was checked, so
+      // that anything changed since then cancels an approval.
+      await tx`
+        CREATE TABLE IF NOT EXISTS cleanup_requests (
+          id SERIAL PRIMARY KEY,
+          kind TEXT NOT NULL,
+          project TEXT NOT NULL,
+          repo TEXT NOT NULL,
+          path TEXT NOT NULL,
+          reasons TEXT NOT NULL,
+          head TEXT NOT NULL DEFAULT '',
+          size_kb BIGINT NOT NULL DEFAULT 0,
+          seen_at TIMESTAMPTZ NOT NULL,
+          status TEXT NOT NULL DEFAULT 'open'
+            CHECK (status IN ('open', 'approved', 'removed', 'kept', 'changed', 'failed', 'gone')),
+          chat_id TEXT,
+          message_id BIGINT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          decided_at TIMESTAMPTZ
+        )
+      `;
+      await tx`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_cleanup_requests_pending
+          ON cleanup_requests(path) WHERE status IN ('open', 'approved')
+      `;
+    },
+    down: async (tx) => {
+      await tx`DROP TABLE IF EXISTS cleanup_requests`;
+    },
+  },
 ];
 
 // --- Public API ---

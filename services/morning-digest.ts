@@ -57,15 +57,19 @@ export interface Digest {
   limited: LimitedSession[];
 }
 
-/** `MORNING_DIGEST_AT` as `HH:MM`, or null when the digest is off. */
-export function digestTime(raw: string | undefined): string | null {
+/** A daily time such as `MORNING_DIGEST_AT`, as `HH:MM`, or null when it is off. */
+export function digestTime(
+  raw: string | undefined,
+  fallback: string = DEFAULT_DIGEST_AT,
+  name = "MORNING_DIGEST_AT",
+): string | null {
   const value = (raw ?? "").trim().toLowerCase();
-  if (!value) return DEFAULT_DIGEST_AT;
+  if (!value) return fallback;
   if (["off", "false", "no", "0", "none"].includes(value)) return null;
   const match = /^(\d{1,2}):(\d{2})$/.exec(value);
   if (match && Number(match[1]) < 24 && Number(match[2]) < 60) return `${match[1]!.padStart(2, "0")}:${match[2]}`;
-  console.warn(`[morning-digest] MORNING_DIGEST_AT="${raw}" is not HH:MM or "off", using ${DEFAULT_DIGEST_AT}`);
-  return DEFAULT_DIGEST_AT;
+  console.warn(`[supervisor] ${name}="${raw}" is not HH:MM or "off", using ${fallback}`);
+  return fallback;
 }
 
 /** Whether the clock is inside the sending window, in host time. */
@@ -78,6 +82,21 @@ export function digestDue(at: string, now: Date): boolean {
 function localDate(now: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/**
+ * Take today's turn for a daily job. False when it was already taken.
+ *
+ * In the database, so a daemon restart cannot run the same day twice.
+ */
+export async function claimToday(sql: postgres.Sql, key: string, now: Date): Promise<boolean> {
+  const claimed = await sql`
+    INSERT INTO bot_config (key, value) VALUES (${key}, ${localDate(now)})
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+      WHERE bot_config.value <> EXCLUDED.value
+    RETURNING key
+  `;
+  return claimed.length > 0;
 }
 
 export interface DigestDeps {
@@ -93,23 +112,15 @@ export interface DigestDeps {
 export async function sendMorningDigest({ sql, at, now, send }: DigestDeps): Promise<boolean> {
   if (!at || !digestDue(at, now)) return false;
 
-  // Claimed before sending, in the database, so a daemon restart cannot send
-  // the same day twice.
-  const today = localDate(now);
-  const claimed = await sql`
-    INSERT INTO bot_config (key, value) VALUES (${DIGEST_SENT_KEY}, ${today})
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-      WHERE bot_config.value <> EXCLUDED.value
-    RETURNING key
-  `;
-  if (claimed.length === 0) return false;
+  // Claimed before sending, so two ticks cannot both send.
+  if (!(await claimToday(sql, DIGEST_SENT_KEY, now))) return false;
 
   let sent = false;
   try {
     sent = await send(renderDigest(await collectDigest(sql, now), now));
   } finally {
     // Given back on failure, so the next tick tries again.
-    if (!sent) await sql`DELETE FROM bot_config WHERE key = ${DIGEST_SENT_KEY} AND value = ${today}`;
+    if (!sent) await sql`DELETE FROM bot_config WHERE key = ${DIGEST_SENT_KEY} AND value = ${localDate(now)}`;
   }
   return sent;
 }

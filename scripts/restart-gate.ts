@@ -63,10 +63,13 @@ export const EXEMPT_BRING_UP_COMMANDS = new Set(["stack_up", "tmux_start", "proj
  * `restart_admin_daemon` respawns the daemon process itself (neither
  * `container` nor `sessions` as this fingerprint defines them);
  * `tmux_send_keys` sends keystrokes into an already-running pane;
- * `supervisor_ack` only writes a row. None of the three take any half of the
- * system down.
+ * `supervisor_ack` only writes a row; `cleanup_remove` deletes one folder, with
+ * an approval of its own (services/workspace-cleanup.ts). None of them take any
+ * half of the system down.
  */
-export const NOT_TEARDOWN_CAPABLE_COMMANDS = new Set(["restart_admin_daemon", "tmux_send_keys", "supervisor_ack"]);
+export const NOT_TEARDOWN_CAPABLE_COMMANDS = new Set([
+  "restart_admin_daemon", "tmux_send_keys", "supervisor_ack", "cleanup_remove",
+]);
 
 export type GateResult =
   | { ok: true }

@@ -12,7 +12,7 @@
 
 import { resolve } from "path";
 import { startTmuxWatchdog } from "./tmux-watchdog.ts";
-import { startSupervisor } from "./supervisor.ts";
+import { startSupervisor, runApprovedCleanup } from "./supervisor.ts";
 import { startTmuxSessionLogger } from "./tmux-session-logger.ts";
 import { bringStackUp, type StackUpOptions } from "./stack-up.ts";
 // The host half runs in restart-host-run.ts, detached — the sequence ends by
@@ -873,6 +873,12 @@ async function processCommand(row: { id: bigint; command: string; payload: any }
         await recordLiveWindows({ whenNoSession: "empty" });
         break;
       }
+
+      case "cleanup_remove":
+        // Only an id: what to delete, and whether it was approved, is read from
+        // the row the operator answered.
+        result = await runApprovedCleanup(sql, Number(payload.requestId));
+        break;
 
       case "supervisor_ack":
         // supervisor.ts reads these records directly from DB — no execution needed.
