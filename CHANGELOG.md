@@ -5,7 +5,7 @@
 ### feat: summaries through a separate API, with the secrets scan
 
 `SUMMARIZE_API_KEY` and `SUMMARIZE_API_MODEL` send summaries, project facts and memory deduplication to an
-OpenAI-compatible API (`SUMMARIZE_API_URL`, OpenRouter by default). Text is scanned with `keryx` first; if
+OpenAI-compatible API (`SUMMARIZE_API_BASE_URL`, OpenRouter by default). Text is scanned with `keryx` first; if
 the scan finds a secret or cannot run, nothing goes to any remote model. On failure the local
 `SUMMARIZE_MODEL` or the main provider answers, as before.
 

@@ -26,7 +26,7 @@ export type SummarizeApiResult =
   | { kind: "failed"; reason: string };
 
 /** No retries: every caller has a fallback, and waiting out a rate limit is slower than using it. */
-export const SUMMARIZE_API_TIMEOUT_MS = 20_000;
+export const SUMMARIZE_API_TIMEOUT_MS = 30_000;
 
 export function summarizeApiConfigured(): boolean {
   return Boolean(CONFIG.SUMMARIZE_API_KEY && CONFIG.SUMMARIZE_API_MODEL);
@@ -56,7 +56,7 @@ export async function askSummarizeApi(
 
   let text: string;
   try {
-    const res = await fetch(`${CONFIG.SUMMARIZE_API_URL.replace(/\/+$/, "")}/chat/completions`, {
+    const res = await fetch(`${CONFIG.SUMMARIZE_API_BASE_URL.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

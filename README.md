@@ -692,7 +692,7 @@ ollama pull nomic-embed-text
 | `GOOGLE_AI_MODEL` | No | Google AI model (default: `gemma-4-31b-it`) |
 | `OPENROUTER_API_KEY` | No | OpenRouter API (many models available) |
 | `SUMMARIZE_API_KEY`, `SUMMARIZE_API_MODEL` | No | OpenAI-compatible API for summaries, project facts and memory deduplication, tried before the local model. Text is scanned for secrets first (needs `keryx`) |
-| `SUMMARIZE_API_URL` | No | Base URL of that API (default: `https://openrouter.ai/api/v1`) |
+| `SUMMARIZE_API_BASE_URL` | No | Base URL of that API (default: `https://openrouter.ai/api/v1`) |
 | `OLLAMA_CHAT_MODEL` | No | Local Ollama model (default: `geekom-model-1`) |
 | `GROQ_API_KEY` | No | Voice transcription ([free](https://console.groq.com)) |
 | `GITHUB_TOKEN` | No | PAT with repo read access — enables the PRs tab in the Mini App |

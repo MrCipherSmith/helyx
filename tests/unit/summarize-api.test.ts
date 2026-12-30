@@ -11,7 +11,7 @@ import { TEST_DATABASE_ENV } from "../preload.ts";
 const API = "summaries.example/v1/chat/completions";
 const LOCAL = "/api/chat";
 const config = CONFIG as unknown as Record<string, unknown>;
-const KEYS = ["SUMMARIZE_API_KEY", "SUMMARIZE_API_MODEL", "SUMMARIZE_API_URL", "SUMMARIZE_MODEL", "ANTHROPIC_API_KEY", "GOOGLE_AI_API_KEY", "OPENROUTER_API_KEY"];
+const KEYS = ["SUMMARIZE_API_KEY", "SUMMARIZE_API_MODEL", "SUMMARIZE_API_BASE_URL", "SUMMARIZE_MODEL", "ANTHROPIC_API_KEY", "GOOGLE_AI_API_KEY", "OPENROUTER_API_KEY"];
 
 let http: FakeFetch;
 let undo: (() => void)[];
@@ -23,7 +23,7 @@ beforeEach(() => {
   undo = [fetch.restore, () => Object.assign(config, saved), resetBoundaryPolicyCache];
   resetBoundaryPolicyCache();
   Object.assign(config, {
-    SUMMARIZE_API_KEY: "test-key", SUMMARIZE_API_MODEL: "vendor/model", SUMMARIZE_API_URL: "https://summaries.example/v1/",
+    SUMMARIZE_API_KEY: "test-key", SUMMARIZE_API_MODEL: "vendor/model", SUMMARIZE_API_BASE_URL: "https://summaries.example/v1/",
     SUMMARIZE_MODEL: "local", ANTHROPIC_API_KEY: "", GOOGLE_AI_API_KEY: "", OPENROUTER_API_KEY: "",
   });
 });

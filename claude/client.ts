@@ -450,12 +450,15 @@ function mainProviderIsLocal(): boolean {
   return provider === "ollama";
 }
 
+/** Leaves the main provider some of the 30s `summarizeWork` allows for the whole answer. */
+const BACKGROUND_API_TIMEOUT_MS = 20_000;
+
 /**
  * Free-form background text: the summarize API when configured, otherwise the
  * main provider. Throws when neither may be used; callers have a fallback.
  */
 export async function generateBackground(prompt: string, system: string, operation: string): Promise<string> {
-  const api = await askSummarizeApi(system, prompt, { operation });
+  const api = await askSummarizeApi(system, prompt, { operation, timeoutMs: BACKGROUND_API_TIMEOUT_MS });
   if (api.kind === "ok") return api.text;
   if (api.kind === "withheld" && !mainProviderIsLocal()) {
     throw new Error(`not sent to a remote model: ${api.reason}`);
