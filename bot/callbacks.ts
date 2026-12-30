@@ -1,15 +1,13 @@
 import type { Context } from "grammy";
-import { isValidSkillName } from "../utils/skill-format.ts";
 import { sessionManager } from "../sessions/manager.ts";
 import { sql } from "../memory/db.ts";
 import { appendLog } from "../utils/stats.ts";
 import { readSkills, readCommands, toolIcon } from "../utils/tools-reader.ts";
-import { setPendingTool, setPendingInput } from "./handlers.ts";
+import { setPendingTool } from "./handlers.ts";
 import { enqueueToolCommand } from "./text-handler.ts";
 import { doSwitch } from "./commands/session.ts";
 import { permissionService } from "../services/permission-service.ts";
 import { renderAnswered, NO_KEYBOARD, type Outcome } from "../utils/permission-render.ts";
-import { approveSkill, rejectSkill } from "../utils/skill-distiller.ts";
 import { logger } from "../logger.ts";
 import { recordAnswer } from "../services/ask-question.ts";
 import { sendTelegramMessage, editTelegramMessage } from "../channel/telegram.ts";
@@ -28,10 +26,9 @@ export type CallbackHandlers = Record<CallbackRoute, (ctx: Context, data: string
  */
 export const defaultCallbackHandlers: CallbackHandlers = {
   permission: (ctx) => handlePermissionCallback(ctx),
+  retired: (ctx) => handleRetiredCallback(ctx),
   question: (ctx, data) => handleQuestionCallback(ctx, data),
   switch: (ctx) => handleSwitchCallback(ctx),
-  "skill-approval": (ctx) => handleSkillApprovalCallback(ctx),
-  "curator-approval": (ctx) => handleCuratorApprovalCallback(ctx),
   tool: (ctx) => handleToolCallback(ctx),
   "set-model": async (ctx, data) => {
     const { handleSetModelCallback } = await import("./commands/model.ts");
@@ -93,6 +90,10 @@ export const defaultCallbackHandlers: CallbackHandlers = {
     const { handleRestartGrantCallback } = await import("./commands/restart-grant.ts");
     return handleRestartGrantCallback(ctx);
   },
+  "review-card": async (ctx, data) => {
+    const { handleReviewCardCallback } = await import("./commands/review-card.ts");
+    return handleReviewCardCallback(ctx, data);
+  },
 };
 
 export async function handleCallbackQuery(
@@ -108,111 +109,10 @@ export async function handleCallbackQuery(
   await handlers[route](ctx, data);
 }
 
-// FR-C-10: handle [Save] / [Reject] / [Edit name…] inline buttons on the
-// agent-created skill approval message.
-async function handleSkillApprovalCallback(ctx: Context): Promise<void> {
-  const data = ctx.callbackQuery?.data ?? "";
-  const parts = data.split(":");
-  const action = parts[1]; // 'save' | 'reject' | 'editname'
-  const skillId = Number(parts[2]);
-  if (!Number.isFinite(skillId) || skillId <= 0) {
-    await ctx.answerCallbackQuery({ text: "Invalid skill id" });
-    return;
-  }
-
-  const rows = await sql`SELECT name, status FROM agent_created_skills WHERE id = ${skillId}`;
-  if (rows.length === 0) {
-    await ctx.answerCallbackQuery({ text: "Skill not found" });
-    return;
-  }
-  const skill = rows[0] as { name: string; status: string };
-  if (skill.status !== "proposed") {
-    await ctx.answerCallbackQuery({ text: `Already ${skill.status}` });
-    return;
-  }
-
-  if (action === "save") {
-    const ok = await approveSkill(skillId);
-    if (ok) {
-      await ctx.answerCallbackQuery({ text: `Saved: ${skill.name}` });
-      await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } }).catch(() => {});
-      await ctx.reply(`✅ Skill <code>${skill.name}</code> saved.`, { parse_mode: "HTML" });
-    } else {
-      await ctx.answerCallbackQuery({ text: "Save failed" });
-    }
-  } else if (action === "reject") {
-    const ok = await rejectSkill(skillId);
-    if (ok) {
-      await ctx.answerCallbackQuery({ text: "Rejected" });
-      await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } }).catch(() => {});
-      await ctx.reply(`❌ Skill <code>${skill.name}</code> rejected.`, { parse_mode: "HTML" });
-    } else {
-      await ctx.answerCallbackQuery({ text: "Reject failed" });
-    }
-  } else if (action === "editname") {
-    setPendingInput(ctx, async (textCtx) => {
-      const newName = (textCtx.message?.text ?? "").trim();
-      if (!isValidSkillName(newName)) {
-        await textCtx.reply("Invalid name — must be kebab-case, 1-64 chars, lowercase + digits + hyphens.");
-        return;
-      }
-      try {
-        await sql`UPDATE agent_created_skills SET name = ${newName} WHERE id = ${skillId} AND status = 'proposed'`;
-        await textCtx.reply(`✏️ Renamed to <code>${newName}</code>.`, { parse_mode: "HTML" });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        await textCtx.reply(`Rename failed: ${msg}`);
-      }
-    }, 5 * 60_000);
-    await ctx.answerCallbackQuery();
-    await ctx.reply(
-      `✏️ Send the new kebab-case name for skill <code>${skill.name}</code> (id=${skillId}):`,
-      { parse_mode: "HTML" },
-    );
-  } else {
-    await ctx.answerCallbackQuery({ text: "Unknown action" });
-  }
-}
-
-// FR-B-6: handle [Approve] / [Skip] inline buttons on curator pending actions.
-async function handleCuratorApprovalCallback(ctx: Context): Promise<void> {
-  const data = ctx.callbackQuery?.data ?? "";
-  const parts = data.split(":");
-  const action = parts[1]; // 'approve' | 'skip'
-  const actionId = Number(parts[2]);
-  if (!Number.isFinite(actionId) || actionId <= 0) {
-    await ctx.answerCallbackQuery({ text: "Invalid action id" });
-    return;
-  }
-
-  const rows = await sql`SELECT skill_name, action, status, created_at FROM curator_pending_actions WHERE id = ${actionId}`;
-  if (rows.length === 0) {
-    await ctx.answerCallbackQuery({ text: "Action not found" });
-    return;
-  }
-  const pending = rows[0] as { skill_name: string; action: string; status: string; created_at: Date };
-  if (pending.status !== "pending") {
-    await ctx.answerCallbackQuery({ text: `Already ${pending.status}` });
-    return;
-  }
-  if (Date.now() - new Date(pending.created_at).getTime() > 24 * 60 * 60 * 1000) {
-    await sql`UPDATE curator_pending_actions SET status = 'expired', decided_at = now() WHERE id = ${actionId}`;
-    await ctx.answerCallbackQuery({ text: "Expired" });
-    await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } }).catch(() => {});
-    return;
-  }
-
-  const newStatus = action === "approve" ? "approved" : "skipped";
-  await sql`UPDATE curator_pending_actions SET status = ${newStatus}, decided_at = now() WHERE id = ${actionId}`;
-  await ctx.answerCallbackQuery({ text: newStatus });
+/** A button on an old message whose feature has been removed: say so and take the buttons away. */
+async function handleRetiredCallback(ctx: Context): Promise<void> {
+  await ctx.answerCallbackQuery({ text: "Skill proposals and the curator have been removed" });
   await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } }).catch(() => {});
-  await ctx.reply(
-    `${newStatus === "approved" ? "✅" : "⏭"} Curator action <code>${pending.action}</code> on <code>${pending.skill_name}</code> ${newStatus}.`,
-    { parse_mode: "HTML" },
-  );
-  // Note: actually applying 'approve' (running consolidate/patch) is a follow-up.
-  // The user decision is recorded; the application step needs the diff/target-skill
-  // body fetch which is not yet wired through the aux-LLM.
 }
 
 async function handleToolCallback(ctx: Context): Promise<void> {
@@ -284,106 +184,63 @@ async function handlePermissionCallback(ctx: Context): Promise<void> {
   const action = parts[1]; // 'allow', 'always', or 'deny'
   const requestId = parts.slice(2).join(":");
 
-  // For "always" — treat as allow + save auto-approve rule
-  const dbAction = action === "always" ? "allow" : action;
-
   const chatId = String(ctx.chat?.id ?? "");
 
-  // Idempotency guard: ignore if already handled (Telegram may deliver callback twice)
-  const current = await sql`SELECT status FROM permission_requests WHERE id = ${requestId} AND chat_id = ${chatId}`;
-  if (!current[0] || current[0].status !== "pending") {
+  // Answering is one conditional update, so a callback Telegram delivers twice
+  // finds nothing pending the second time.
+  const always = action === "always"
+    ? await permissionService.answerAlways(requestId, process.env.HOST_CLAUDE_CONFIG, chatId)
+    : null;
+  const result = action === "always"
+    ? always
+    : await permissionService.answer(requestId, action === "allow" ? "allow" : "deny", chatId);
+  if (!result) {
     await ctx.answerCallbackQuery({ text: "Already handled" });
     return;
   }
 
-  const newStatus = dbAction === "allow" ? "approved" : "rejected";
-  await permissionService.transition(requestId, newStatus);
+  // The body as it was rendered, kept so the answer is a concatenation rather
+  // than a parse. Reading it back off the message was the bug: `message.text`
+  // is the plain text with every entity stripped, so a fenced change survived
+  // the question and not the answer.
+  //
+  // A request that was already pending when this shipped has no stored body.
+  // It falls back to what it would have done before — plain text, no
+  // parse_mode — rather than answering with an empty message.
+  const storedBody: string | null = result.rendered_body ?? null;
+  const originalText = ctx.callbackQuery?.message?.text ?? "";
+  // Match both old (Russian) and new (English) header for backward compat
+  const descPart = originalText.replace(/^🔐 (Allow\?|Разрешить\?)\n*/, "").trim();
+  const answered = (outcome: Outcome, toolName?: string): Promise<unknown> =>
+    storedBody
+      ? ctx.editMessageText(renderAnswered(outcome, storedBody, toolName), {
+          parse_mode: "HTML",
+          reply_markup: NO_KEYBOARD,
+        }).catch(() => {})
+      : ctx.editMessageText(renderAnswered(outcome, descPart, toolName), {
+          // No parse_mode: this text came back off the message as plain text
+          // and is not escaped. The keyboard still has to go — three live
+          // buttons under an answered request is the same defect either way.
+          reply_markup: NO_KEYBOARD,
+        }).catch(() => {});
 
-  const result = await sql`
-    UPDATE permission_requests SET response = ${dbAction} WHERE id = ${requestId} AND chat_id = ${chatId} RETURNING id, tool_name, session_id, rendered_body
-  `;
-
-  if (result.length > 0) {
-    // The body as it was rendered, kept so the answer is a concatenation rather
-    // than a parse. Reading it back off the message was the bug: `message.text`
-    // is the plain text with every entity stripped, so a fenced change survived
-    // the question and not the answer.
-    //
-    // A request that was already pending when this shipped has no stored body.
-    // It falls back to what it would have done before — plain text, no
-    // parse_mode — rather than answering with an empty message.
-    const storedBody: string | null = result[0].rendered_body ?? null;
-    const originalText = ctx.callbackQuery?.message?.text ?? "";
-    // Match both old (Russian) and new (English) header for backward compat
-    const descPart = originalText.replace(/^🔐 (Allow\?|Разрешить\?)\n*/, "").trim();
-    const answered = (outcome: Outcome, toolName?: string): Promise<unknown> =>
-      storedBody
-        ? ctx.editMessageText(renderAnswered(outcome, storedBody, toolName), {
-            parse_mode: "HTML",
-            reply_markup: NO_KEYBOARD,
-          }).catch(() => {})
-        : ctx.editMessageText(renderAnswered(outcome, descPart, toolName), {
-            // No parse_mode: this text came back off the message as plain text
-            // and is not escaped. The keyboard still has to go — three live
-            // buttons under an answered request is the same defect either way.
-            reply_markup: NO_KEYBOARD,
-          }).catch(() => {});
-
-    if (action === "always") {
-      const toolName = result[0].tool_name;
-      const sessionId = result[0].session_id;
-
-      // Add to auto-approve in both project and global settings
-      const settingsPaths: string[] = [];
-      const hostConfig = process.env.HOST_CLAUDE_CONFIG;
-
-      // Project settings (use Claude Code convention: ~/.claude/projects/{encoded-path}/)
-      const sessionRows = await sql`SELECT project_path FROM sessions WHERE id = ${sessionId}`;
-      const projectPath = sessionRows[0]?.project_path;
-      if (projectPath && hostConfig) {
-        const encodedPath = projectPath.replace(/\//g, "-");
-        settingsPaths.push(`${hostConfig}/projects/${encodedPath}/settings.local.json`);
-      }
-
-      // Global settings (host path mounted into Docker)
-      if (hostConfig) {
-        settingsPaths.push(`${hostConfig}/settings.local.json`);
-      }
-
-      // MCP tools use plain name or wildcard (mcp__server__tool), not ToolName(*) pattern
-      const isMcp = toolName.startsWith("mcp__");
-      const pattern = isMcp ? toolName : `${toolName}(*)`;
-      for (const settingsPath of settingsPaths) {
-        try {
-          let settings: any = {};
-          try {
-            settings = JSON.parse(await Bun.file(settingsPath).text());
-          } catch {}
-          if (!settings.permissions) settings.permissions = {};
-          if (!settings.permissions.allow) settings.permissions.allow = [];
-          if (!settings.permissions.allow.includes(pattern)) {
-            settings.permissions.allow.push(pattern);
-            const dir = settingsPath.split("/").slice(0, -1).join("/");
-            await import("fs/promises").then((fs) => fs.mkdir(dir, { recursive: true }));
-            await Bun.write(settingsPath, JSON.stringify(settings, null, 2) + "\n");
-            logger.info({ pattern, path: settingsPath }, "auto-approve pattern added");
-          }
-        } catch (err) {
-          logger.error({ err, path: settingsPath }, "failed to write auto-approve settings");
-        }
-      }
-
-      await answered("always", toolName);
-      await ctx.answerCallbackQuery({ text: `Always: ${toolName}` }).catch(() => {});
-    } else if (action === "allow") {
-      await answered("allow");
-      await ctx.answerCallbackQuery({ text: "Allowed" }).catch(() => {});
+  if (action === "always") {
+    if (always?.remembered) {
+      const scope = result.tool_name === "Bash" ? "this command, in this project" : "in this project";
+      await answered("always", `${result.tool_name} — ${scope}`);
+      await ctx.answerCallbackQuery({ text: `Always allowed: ${scope}` }).catch(() => {});
     } else {
-      await answered("deny");
-      await ctx.answerCallbackQuery({ text: "Denied" }).catch(() => {});
+      // Say so: a button that reads "Always" and quietly allows once is how
+      // the next prompt becomes a surprise.
+      await answered("allow");
+      await ctx.answerCallbackQuery({ text: "Allowed once — this request can't be remembered" }).catch(() => {});
     }
+  } else if (action === "allow") {
+    await answered("allow");
+    await ctx.answerCallbackQuery({ text: "Allowed" }).catch(() => {});
   } else {
-    await ctx.answerCallbackQuery({ text: "Request expired" }).catch(() => {});
+    await answered("deny");
+    await ctx.answerCallbackQuery({ text: "Denied" }).catch(() => {});
   }
 }
 

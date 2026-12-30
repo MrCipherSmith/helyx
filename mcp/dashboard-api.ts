@@ -1,5 +1,5 @@
 import { IncomingMessage, ServerResponse } from "http";
-import { readFile, access, writeFile, realpath } from "fs/promises";
+import { readFile, access, realpath } from "fs/promises";
 import { join, extname } from "path";
 import { homedir } from "os";
 import { sql } from "../memory/db.ts";
@@ -12,6 +12,8 @@ import { isIndexing } from "../memory/long-term.ts";
 import { addSSEClient, removeSSEClient, getSSEClientCount } from "./notification-broadcaster.ts";
 import { sessionService } from "../services/session-service.ts";
 import { projectService } from "../services/project-service.ts";
+import { permissionService } from "../services/permission-service.ts";
+import { isValidProjectName } from "../utils/project-name.ts";
 import { logger } from "../logger.ts";
 import { readdir } from "fs/promises";
 import { dashboardReadiness, type DashboardFacts, type Readiness } from "../utils/dashboard-readiness.ts";
@@ -44,6 +46,7 @@ async function hasFiles(dir: string): Promise<boolean> {
 export async function dashboardFacts(): Promise<DashboardFacts> {
   return {
     enabled: CONFIG.ENABLE_DASHBOARD,
+    desktopEnabled: CONFIG.ENABLE_DESKTOP_DASHBOARD,
     dashboardBuilt: await hasFiles(DIST_DIR),
     webappBuilt: await hasFiles(WEBAPP_DIST_DIR),
   };
@@ -359,6 +362,7 @@ async function handleListProjects(_req: IncomingMessage, res: ServerResponse): P
 async function handleCreateProject(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const { name, path } = await parseBody(req);
   if (!name || typeof name !== "string") { sendError(res, "name required"); return; }
+  if (!isValidProjectName(name)) { sendError(res, "name may only contain letters, digits, spaces, and: _ - ."); return; }
   if (!path || typeof path !== "string") { sendError(res, "path required"); return; }
   if (!path.startsWith("/")) { sendError(res, "path must be absolute"); return; }
   try {
@@ -820,50 +824,18 @@ async function handlePermissionStats(res: ServerResponse, url: URL): Promise<voi
   sendJson(res, { summary: summary[0], top_tools: topTools, days, session_id: sessionId });
 }
 
-async function handleRespondPermission(req: IncomingMessage, res: ServerResponse, id: number): Promise<void> {
+async function handleRespondPermission(req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
   const { response } = await parseBody(req);
-  if (!["allow", "deny"].includes(response)) { sendError(res, "response must be allow or deny"); return; }
-  const rows = await sql`
-    UPDATE permission_requests SET response = ${response}, status = ${response === "allow" ? "approved" : "rejected"}
-    WHERE id = ${id} AND status = 'pending'
-    RETURNING id, session_id
-  `;
-  if (rows.length === 0) { sendError(res, "Permission request not found or already answered", 404); return; }
+  if (response !== "allow" && response !== "deny") { sendError(res, "response must be allow or deny"); return; }
+  const answered = await permissionService.answer(id, response);
+  if (!answered) { sendError(res, "Permission request not found or already answered", 404); return; }
   sendJson(res, { ok: true });
 }
 
-async function handleAlwaysAllowPermission(req: IncomingMessage, res: ServerResponse, id: number): Promise<void> {
-  const [perm] = await sql`SELECT id, tool_name, session_id FROM permission_requests WHERE id = ${id}`;
-  if (!perm) { sendError(res, "Not found", 404); return; }
-
-  const [session] = await sql`SELECT project_path FROM sessions WHERE id = ${perm.session_id}`;
-  if (!session?.project_path) { sendError(res, "Session has no project path", 400); return; }
-
-  // Determine settings.local.json path (project-scoped or global)
-  const hostClaudeConfig = process.env.HOST_CLAUDE_CONFIG ?? "/host-claude-config";
-  const encodedPath = session.project_path.replace(/\//g, "%2F");
-  const projectSettings = join(hostClaudeConfig, "projects", encodedPath, "settings.local.json");
-  const globalSettings = join(hostClaudeConfig, "settings.local.json");
-
-  // Use project-scoped if it exists, else global
-  const settingsPath = await access(projectSettings).then(() => projectSettings, () => globalSettings);
-
-  let settings: any = { permissions: { allow: [] } };
-  try {
-    settings = JSON.parse(await readFile(settingsPath, "utf8"));
-    settings.permissions ??= { allow: [] };
-    settings.permissions.allow ??= [];
-  } catch {}
-
-  const pattern = `${perm.tool_name}(*)`;
-  if (!settings.permissions.allow.includes(pattern)) {
-    settings.permissions.allow.push(pattern);
-    await writeFile(settingsPath, JSON.stringify(settings, null, 2));
-  }
-
-  // Also mark as allowed
-  await sql`UPDATE permission_requests SET response = 'allow', status = 'approved' WHERE id = ${id}`;
-  sendJson(res, { ok: true });
+async function handleAlwaysAllowPermission(res: ServerResponse, id: string): Promise<void> {
+  const answered = await permissionService.answerAlways(id, process.env.HOST_CLAUDE_CONFIG ?? "/host-claude-config");
+  if (!answered) { sendError(res, "Permission request not found or already answered", 404); return; }
+  sendJson(res, { ok: true, remembered: answered.remembered });
 }
 
 // --- WebApp auth ---
@@ -1216,11 +1188,12 @@ export async function handleDashboardRequest(
       const id = Number(permMatch[1]);
       if (method === "GET") { await handleGetPermissions(res, id); return true; }
     }
-    const permActionMatch = pathname.match(/^\/api\/permissions\/(\d+)\/(respond|always)$/);
+    const permActionMatch = pathname.match(/^\/api\/permissions\/([A-Za-z0-9_-]+)\/(respond|always)$/);
     if (permActionMatch && method === "POST") {
-      const id = Number(permActionMatch[1]);
+      // Text, not a number: Claude Code issues letters and the watchdog `tmux-<uuid>`.
+      const id = permActionMatch[1];
       if (permActionMatch[2] === "respond") { await handleRespondPermission(req, res, id); return true; }
-      if (permActionMatch[2] === "always") { await handleAlwaysAllowPermission(req, res, id); return true; }
+      if (permActionMatch[2] === "always") { await handleAlwaysAllowPermission(res, id); return true; }
     }
 
     sendError(res, "Not found", 404);
@@ -1253,8 +1226,8 @@ export async function handleDashboardRequest(
     if (await serveWebApp(res, subpath)) return true;
   }
 
-  // Static files (dashboard SPA)
-  if (method === "GET" && !pathname.startsWith("/mcp") && pathname !== "/health" && pathname !== CONFIG.TELEGRAM_WEBHOOK_PATH) {
+  // Static files (desktop dashboard SPA), hidden unless asked for
+  if (CONFIG.ENABLE_DESKTOP_DASHBOARD && method === "GET" && !pathname.startsWith("/mcp") && pathname !== "/health" && pathname !== CONFIG.TELEGRAM_WEBHOOK_PATH) {
     if (await serveStatic(res, pathname)) return true;
   }
 

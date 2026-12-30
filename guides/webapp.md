@@ -54,9 +54,9 @@ Review and respond to Claude's permission requests from mobile — no need to be
 - Real-time list of pending permission requests (auto-polls every 3 seconds)
 - **✅ Allow** — approve this specific request
 - **❌ Deny** — deny this specific request
-- **♾️ Always Allow** — approve and write a pattern to `settings.local.json` so future similar requests are auto-approved
+- **♾️ Always Allow** — approve and remember it for this project
 
-The "Always Allow" button adds a pattern like `Edit(*)` or `Bash(git *)` to your local settings, which takes effect immediately for all future sessions.
+For most tools this adds a rule like `Edit(*)` to the project's settings. For Bash it remembers only that exact command. It takes effect immediately, in that project only.
 
 ---
 
@@ -142,7 +142,7 @@ Two env flags have to agree, and nothing enforced that before v1.55.0. `ENABLE_D
 `utils/dashboard-readiness.ts` now checks both facts (`ENABLE_DASHBOARD` and whether `dashboard/webapp/dist` actually has files in it) together:
 
 - If the dashboard is disabled, this is silent — correct, and not worth a warning on every small deployment.
-- If it is enabled but `dashboard/webapp/dist` (or `dashboard/dist`) is empty, `GET /webapp/*` answers with **503** and a message naming both the missing flag and the fix: set `WITH_DASHBOARD=true` in `.env` and `docker compose up -d --build bot`. The same check runs once at startup and logs the same message at error level, so the mismatch shows up in `docker logs` even before anyone opens the Mini App.
+- If it is enabled but `dashboard/webapp/dist` is empty (or `dashboard/dist`, when `ENABLE_DESKTOP_DASHBOARD=true`), `GET /webapp/*` answers with **503** and a message naming both the missing flag and the fix: set `WITH_DASHBOARD=true` in `.env` and `docker compose up -d --build bot`. The same check runs once at startup and logs the same message at error level, so the mismatch shows up in `docker logs` even before anyone opens the Mini App.
 - The Telegram **Dev Hub** menu button itself is suppressed when the Mini App was not built — a button that opens `Not Found` is worse than no button, since the operator presses it more than once. If you enabled the dashboard but never see the Dev Hub button, this is why; check the bot's startup log for the `[dashboard]` line.
 
 An install that answers "yes" to the dashboard prompt now writes both `ENABLE_DASHBOARD` and `WITH_DASHBOARD` to `.env` together — previously only `ENABLE_DASHBOARD` was written, which is exactly the mismatch above.

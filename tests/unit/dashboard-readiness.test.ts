@@ -25,6 +25,7 @@ import { handleDashboardRequest, setDashboardReadiness, getDashboardReadiness } 
 
 const facts = (over: Partial<DashboardFacts> = {}): DashboardFacts => ({
   enabled: true,
+  desktopEnabled: true,
   dashboardBuilt: true,
   webappBuilt: true,
   ...over,
@@ -66,6 +67,16 @@ describe("what was enabled against what was built", () => {
 
     expect(state.ok).toBe(false);
     expect(state.message).toContain("dashboard/dist");
+  });
+});
+
+describe("the desktop pages are hidden", () => {
+  test("a missing desktop build is not worth a word", () => {
+    expect(dashboardReadiness(facts({ desktopEnabled: false, dashboardBuilt: false })).ok).toBe(true);
+  });
+
+  test("a missing Mini App still is", () => {
+    expect(dashboardReadiness(facts({ desktopEnabled: false, webappBuilt: false })).message).toContain("webapp/dist");
   });
 });
 
@@ -150,7 +161,7 @@ describe("what the Mini App gets when it was never built", () => {
   test("the sentence that names the flag, not a bare 404", async () => {
     // A 404 says "no such route" and the route is fine. The operator staring at
     // `Not Found` in a Mini App has no way to learn the difference from it.
-    const restore = setDashboardReadiness(dashboardReadiness({ enabled: true, dashboardBuilt: false, webappBuilt: false }));
+    const restore = setDashboardReadiness(dashboardReadiness({ enabled: true, desktopEnabled: false, dashboardBuilt: false, webappBuilt: false }));
     const { res, answer } = recorder();
 
     try {

@@ -17,9 +17,9 @@
  * their own, and this flow says so rather than pretending to cover them.
  */
 
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import type { IncomingMessage, ServerResponse } from "http";
-import { handleMcpRequest, isLocalRequest } from "../../mcp/server.ts";
+import { handleMcpRequest, isLocalRequest, setMcpDeps } from "../../mcp/server.ts";
 
 interface Answer {
   status: number;
@@ -100,6 +100,16 @@ describe("who counts as local", () => {
   });
 });
 
+describe("a request that came through a proxy or a tunnel", () => {
+  test("is not local, whatever address the proxy itself has", () => {
+    for (const name of ["x-forwarded-for", "x-real-ip", "forwarded", "x-forwarded-host", "cf-connecting-ip", "cf-ray", "true-client-ip"]) {
+      for (const from of ["127.0.0.1", "172.18.0.1"]) {
+        expect(isLocalRequest(request({ from, headers: { [name]: "203.0.113.7" } }))).toBe(false);
+      }
+    }
+  });
+});
+
 describe("a route nobody claims", () => {
   test("is 404, and the answer comes back without a socket or a port", async () => {
     const answer = await answerTo(request({ method: "POST", path: "/nope" }));
@@ -118,11 +128,46 @@ describe("the MCP endpoint", () => {
     expect(answer.body).toContain("Forbidden");
   });
 
-  test("a local GET without a session id is 400, not a new session", async () => {
-    const answer = await answerTo(request({ method: "GET", path: "/mcp" }));
+  describe("from this machine", () => {
+    const TOKEN = "t".repeat(64);
+    let restore: () => void;
+    beforeAll(() => { restore = setMcpDeps({ hookToken: TOKEN }); });
+    afterAll(() => restore());
 
-    expect(answer.status).toBe(400);
-    expect(answer.body).toContain("Missing session ID");
+    test("is refused without the token, or with a wrong one", async () => {
+      for (const token of ["", "w".repeat(64)]) {
+        const answer = await answerTo(request({ method: "POST", path: "/mcp", headers: { "x-helyx-hook-token": token } }));
+
+        expect(answer.status).toBe(403);
+        expect(answer.body).toContain("helyx mcp-register");
+      }
+    });
+
+    test("is refused with the token when it came through a tunnel", async () => {
+      const answer = await answerTo(request({
+        method: "POST",
+        path: "/mcp",
+        headers: { "x-helyx-hook-token": TOKEN, "cf-connecting-ip": "203.0.113.7" },
+      }));
+
+      expect(answer.status).toBe(403);
+    });
+
+    test("is refused when the installation has no token at all", async () => {
+      const undo = setMcpDeps({ hookToken: null });
+      try {
+        expect((await answerTo(request({ method: "POST", path: "/mcp" }))).status).toBe(403);
+      } finally {
+        undo();
+      }
+    });
+
+    test("a GET with the token but no session id is 400, not a new session", async () => {
+      const answer = await answerTo(request({ method: "GET", path: "/mcp", headers: { "x-helyx-hook-token": TOKEN } }));
+
+      expect(answer.status).toBe(400);
+      expect(answer.body).toContain("Missing session ID");
+    });
   });
 });
 

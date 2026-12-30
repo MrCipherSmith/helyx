@@ -28,7 +28,8 @@ const realSpawn = Bun.spawn;
 const realWhich = Bun.which;
 // `CONFIG` is typed read-only and is a plain object at runtime. The cast is
 // the honest way to say "this test changes a setting and puts it back".
-const settings = CONFIG as { TTS_PROVIDER: string };
+const settings = CONFIG as { TTS_PROVIDER: string; TTS_LLM_NORMALIZE: boolean };
+const realNormalize = settings.TTS_LLM_NORMALIZE;
 const realProvider = settings.TTS_PROVIDER;
 
 /** Long enough to be spoken, and unambiguously Russian. */
@@ -143,6 +144,7 @@ afterEach(() => {
   (Bun as { spawn: unknown }).spawn = realSpawn;
   (Bun as { which: unknown }).which = realWhich;
   settings.TTS_PROVIDER = realProvider;
+  settings.TTS_LLM_NORMALIZE = realNormalize;
 });
 
 describe("nothing to say", () => {
@@ -233,8 +235,37 @@ describe("language decides the order", () => {
   });
 });
 
+describe("engines that auto no longer reaches", () => {
+  test("English with no Piper voice is silence, not Kokoro or Groq", async () => {
+    settings.TTS_PROVIDER = "auto";
+    install({ piper: "fail", kokoro: "ok", groq: "ok" });
+
+    expect(await synthesize(ENGLISH)).toBeNull();
+    expect(doors.tried).toEqual(["piper"]);
+  });
+
+  test("one named in TTS_PROVIDER still speaks", async () => {
+    settings.TTS_PROVIDER = "groq";
+    install({ groq: "ok" });
+
+    expect((await synthesize(ENGLISH))?.fmt).toBe("wav");
+    expect(doors.tried).toEqual(["groq"]);
+  });
+});
+
 describe("what the voice is actually given", () => {
+  test("by default no LLM sees the text", async () => {
+    settings.TTS_PROVIDER = "auto";
+    install({ piper: "ok" });
+
+    await synthesize(RUSSIAN);
+
+    expect(doors.urls).toEqual([]);
+    expect(doors.spoken.piper).toContain("Перезапустил");
+  });
+
   test("a normalizer that answers in the wrong language is discarded", async () => {
+    settings.TTS_LLM_NORMALIZE = true;
     // The guard exists because a normalizer once translated instead of
     // normalizing: `--build bot` came back as `--строить бот`, a different
     // command read out to the operator.
@@ -249,6 +280,7 @@ describe("what the voice is actually given", () => {
   });
 
   test("Latin the normalizer leaves behind is cyrillized before it is spoken", async () => {
+    settings.TTS_LLM_NORMALIZE = true;
     // The Russian voice has no Latin phonemes: a Latin word that reaches it is
     // silence or noise, so the prompt asks and this guarantees.
     settings.TTS_PROVIDER = "auto";

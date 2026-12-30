@@ -15,11 +15,9 @@ import { asRecapQuote, shouldSummarize, summarizeForSpeech, RECAP_PREFIX } from 
 import { channelLogger } from "../logger.ts";
 import { REPLY_TOOL_DESCRIPTION } from "./reply-rule.ts";
 import { scanProjectKnowledge } from "../memory/project-scanner.ts";
-import { handleSkillView } from "../utils/skill-handlers.ts";
-import { distillSkill, listAgentSkills, approveSkill, rejectSkill, validateSkillInput } from "../utils/skill-distiller.ts";
-import { sendSkillApprovalMessage } from "../utils/skill-approval.ts";
-import { runCurator, getCuratorRuns } from "../utils/curator.ts";
+import { handleSkillView, listAgentSkills } from "../utils/skill-handlers.ts";
 import { validateReplyGate } from "../orchestrator/gate.ts";
+import type { DeliveryProof } from "./delivery-proof.ts";
 import { containsPath } from "../utils/request-guards.ts";
 
 export interface ToolContext {
@@ -40,6 +38,8 @@ export interface ToolContext {
   /** Returns the Telegram message_id of the incoming message being processed for this chat.
    *  Set by the poller at dequeue time; used by reply() to set ✅ reaction on success. */
   incomingTgMsgId?: (chatId: string) => number | null;
+  /** Knows which messages Claude has seen; reply() closes them. */
+  deliveryProof?: DeliveryProof;
 }
 
 async function embed(text: string, ollamaUrl: string, embeddingModel: string): Promise<number[]> {
@@ -298,7 +298,7 @@ const TOOL_DEFINITIONS = [
       },
       {
         name: "skill_view",
-        description: "Load a skill and return its content with inline shell tokens expanded. Use this when you need to read a skill file that contains dynamic context via !`cmd` syntax.",
+        description: "Load a skill and return its content. Inline !`cmd` shell tokens are expanded for skill files on disk; in agent-created skills stored in the database they are returned as plain text and never run.",
         inputSchema: {
           type: "object",
           properties: {
@@ -308,46 +308,9 @@ const TOOL_DEFINITIONS = [
         },
       },
       {
-        name: "propose_skill",
-        description: "Propose a new agent-created skill from session transcript",
-        inputSchema: {
-          type: "object",
-          properties: {
-            name: { type: "string", description: "Suggested skill name (kebab-case)" },
-            transcript: { type: "string", description: "Session transcript for distillation" },
-          },
-          required: ["transcript"],
-        },
-      },
-      {
-        name: "save_skill",
-        description: "Approve or reject a proposed skill",
-        inputSchema: {
-          type: "object",
-          properties: {
-            skill_id: { type: "number", description: "Skill ID" },
-            approved: { type: "boolean", description: "Approve or reject" },
-          },
-          required: ["skill_id", "approved"],
-        },
-      },
-      {
         name: "list_agent_skills",
         description: "List all active agent-created skills",
         inputSchema: { type: "object", properties: {} },
-      },
-      {
-        name: "curator_run",
-        description: "Manually trigger a curator run",
-        inputSchema: { type: "object", properties: {} },
-      },
-      {
-        name: "curator_status",
-        description: "Get curator run history",
-        inputSchema: {
-          type: "object",
-          properties: { limit: { type: "number", description: "Number of runs (default 10)" } },
-        },
       },
 ];
 
@@ -607,10 +570,18 @@ async function handleTelegramTool(
 
         channelLogger.info({ phase: "tools", step: "reply-sent", chatId, chunks: textChunks.length, lost, t: Date.now() }, "perf");
         // 💯 — Claude replied successfully (replaces ⚡)
+        const markReplied = (id: number) => setTelegramReaction(token, chatId, id, "💯").catch(() => {});
         const incomingMsgId = ctx.incomingTgMsgId?.(chatId);
-        if (incomingMsgId) {
-          setTelegramReaction(token, chatId, incomingMsgId, "💯").catch(() => {});
-        }
+        // One reply can answer several messages. Without proof of what Claude
+        // saw, the last one handed over is the best guess. Not awaited: the
+        // reply is out, and nothing about it depends on this.
+        void (sessionId && ctx.deliveryProof
+          ? ctx.deliveryProof.markAnswered(sessionId, chatId)
+          : Promise.resolve([] as number[])
+        ).then((answered) => {
+          if (answered.length > 0) answered.forEach(markReplied);
+          else if (incomingMsgId) markReplied(incomingMsgId);
+        });
         // Delete status non-blocking — don't await, avoids holding up reply return when
         // Telegram rate-limits editMessageText (can block for 60+ seconds otherwise).
         // The step is over: the status closes with its summary, as it always
@@ -982,99 +953,10 @@ async function handleSkillTool(
         return text(await handleSkillView(args!.name, { sql: ctx.sql }));
       }
 
-      case "propose_skill": {
-        const sessionId = ctx.sessionId() ?? 0;
-        const chatId = String(args!.chat_id ?? "cli");
-        const transcript = String(args!.transcript ?? "");
-        const topicId = ctx.forumTopicId?.() ?? undefined;
-
-        const explicitName = args!.name ? String(args!.name) : "";
-        const explicitDesc = args!.description ? String(args!.description) : "";
-        const explicitBody = args!.body ? String(args!.body) : "";
-
-        if (explicitName && explicitDesc && explicitBody) {
-          const validation = validateSkillInput(explicitName, explicitDesc, explicitBody);
-          if (!validation.valid) {
-            return text(JSON.stringify({ success: false, errors: validation.errors.map((e) => e.message) }));
-          }
-          try {
-            const [row] = await ctx.sql`INSERT INTO agent_created_skills (name, description, body, status, source_session_id, source_chat_id) VALUES (${explicitName}, ${explicitDesc}, ${explicitBody}, 'proposed', ${sessionId}, ${chatId}) RETURNING id`;
-            const warnings = validation.warnings.map((w) => w.message);
-            await sendSkillApprovalMessage({
-              skillId: row.id,
-              name: explicitName,
-              description: explicitDesc,
-              body: explicitBody,
-              warnings,
-              chatId,
-              topicId: topicId ?? undefined,
-            });
-            return text(JSON.stringify({ success: true, skill_id: row.id, name: explicitName, warnings }));
-          } catch (err) {
-            return text(JSON.stringify({ success: false, errors: [err instanceof Error ? err.message : String(err)] }));
-          }
-        }
-
-        if (!transcript) return text("transcript is required");
-        const result = await distillSkill(sessionId, chatId, transcript);
-        if (result.success && result.skillId !== undefined) {
-          await sendSkillApprovalMessage({
-            skillId: result.skillId,
-            name: result.name!,
-            description: result.description!,
-            body: result.body!,
-            warnings: result.warnings,
-            chatId,
-            topicId: topicId ?? undefined,
-          });
-        }
-        return text(JSON.stringify(result));
-      }
-
-      case "save_skill": {
-        const skillId = Number(args!.skill_id);
-        const approved = Boolean(args!.approved);
-
-        if (approved) {
-          const ok = await approveSkill(skillId);
-          return text(JSON.stringify({ success: ok, action: "approved" }));
-        } else {
-          const ok = await rejectSkill(skillId);
-          return text(JSON.stringify({ success: ok, action: "rejected" }));
-        }
-      }
-
       case "list_agent_skills": {
-        const rows = await listAgentSkills();
+        const rows = await listAgentSkills(ctx.sql);
         const formatted = rows.map((r) => `${r.name}: ${r.description} (${r.status})`).join("\n");
         return text(formatted || "No active skills");
-      }
-  }
-  return null;
-}
-
-/** Curator runs and their history. Needs nothing from the session. */
-async function handleCuratorTool(
-  name: string,
-  args: Record<string, unknown> | undefined,
-): Promise<ToolResult | null> {
-  switch (name) {
-      case "curator_run": {
-        const result = await runCurator();
-        return text(JSON.stringify({
-          status: result.status,
-          summary: result.summary,
-          skillsExamined: result.skillsExamined,
-          skillsPinned: result.skillsPinned,
-          skillsArchived: result.skillsArchived,
-        }));
-      }
-
-      case "curator_status": {
-        const limit = Number(args!.limit ?? 10);
-        const rows = await getCuratorRuns(limit);
-        const formatted = rows.map((r) => `#${r.id} [${r.status}] ${r.started_at}: ${r.skills_examined} examined, ${r.skills_pinned} pinned, ${r.skills_archived} archived`).join("\n");
-        return text(formatted || "No curator runs");
       }
   }
   return null;
@@ -1100,7 +982,6 @@ export function registerTools(
       (await handleTelegramTool(name, args, deps)) ??
       (await handleMemoryTool(name, args, deps)) ??
       (await handleSkillTool(name, args, deps)) ??
-      (await handleCuratorTool(name, args)) ??
       text(`Unknown tool: ${name}`)
     );
   });

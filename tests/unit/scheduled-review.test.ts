@@ -16,7 +16,18 @@ import {
   REVIEW_STALE_AFTER_MS,
   type ScheduledReviewState,
 } from "../../services/review-artifacts.ts";
-import { maybeRunScheduledReview, diffHash, type ScheduledReviewDeps } from "../../scripts/supervisor.ts";
+import {
+  maybeRunScheduledReview,
+  runScheduledReviews,
+  diffHash,
+  type ScheduledReviewDeps,
+} from "../../scripts/supervisor.ts";
+import type { ReviewCardDraft } from "../../services/review-card.ts";
+import { FakeSql } from "../fixtures/fake-sql.ts";
+
+const draftFor = (branch: string): ReviewCardDraft => ({
+  projectId: 1, projectName: "demo", branch, head: "abcdef1234", reports: [], findings: [],
+});
 
 const NOW = 1_700_000_000_000;
 
@@ -108,7 +119,7 @@ describe("the loop around the decision", () => {
   interface Harness {
     deps: ScheduledReviewDeps;
     saved: ScheduledReviewState[];
-    posts: string[];
+    posts: ReviewCardDraft[];
     notes: string[];
     reviews: string[];
     reviewedDiffs: string[];
@@ -116,12 +127,14 @@ describe("the loop around the decision", () => {
 
   function harness(over: {
     branch?: string;
+    defaultBranch?: string;
+    dismissed?: string[];
     diff?: string;
     state?: ScheduledReviewState;
     fail?: boolean;
   } = {}): Harness {
     const saved: ScheduledReviewState[] = [];
-    const posts: string[] = [];
+    const posts: ReviewCardDraft[] = [];
     const notes: string[] = [];
     const reviews: string[] = [];
     const reviewedDiffs: string[] = [];
@@ -135,14 +148,16 @@ describe("the loop around the decision", () => {
       reviewedDiffs,
       deps: {
         branch: async () => over.branch ?? "feat/x",
+        defaultBranch: async () => over.defaultBranch ?? "main",
+        dismissed: async () => over.dismissed ?? [],
         diff: async () => over.diff ?? "diff --git a b",
         loadState: async () => state,
         saveState: async (next) => { state = next; saved.push(next); },
-        runReview: async (prompt, diff) => {
+        runReview: async (prompt, diff, branch) => {
           reviews.push(prompt);
           reviewedDiffs.push(diff);
           if (over.fail) throw new Error("reviewer exploded");
-          return { artifactDir: "logs/reviews/x", summary: "1 из 2 ревьюеров ответили" };
+          return draftFor(branch);
         },
         note: (m) => { notes.push(m); },
         post: async (t) => { posts.push(t); },
@@ -170,8 +185,7 @@ describe("the loop around the decision", () => {
     expect(h.reviews).toHaveLength(1);
     expect(h.reviews[0]).toContain("feat/x");
     expect(h.posts).toHaveLength(1);
-    expect(h.posts[0]).toContain("feat/x");
-    expect(h.posts[0]).toContain("logs/reviews/x");
+    expect(h.posts[0]!.branch).toBe("feat/x");
     // Running is set before and cleared after, and the reviewed hash is stored
     // so the next pass says "already-reviewed".
     expect(h.saved[0]!.running).toBe(true);
@@ -215,10 +229,12 @@ describe("the loop around the decision", () => {
 
     await maybeRunScheduledReview({
       branch: async () => "feat/x",
+      defaultBranch: async () => "main",
+      dismissed: async () => [],
       diff: async () => "diff --git a b",
       loadState: async () => state,
       saveState: async (next) => { state = next; saved.push(next); },
-      runReview: async () => ({ artifactDir: "logs/reviews/x", summary: "ok" }),
+      runReview: async () => draftFor("feat/x"),
       note: (m) => { notes.push(m); },
       post: async () => { throw new Error("telegram is down"); },
     });
@@ -228,15 +244,17 @@ describe("the loop around the decision", () => {
   });
 
   test("a branch that cannot be read is a note, not a crash", async () => {
-    const posts: string[] = [];
+    const posts: ReviewCardDraft[] = [];
     const notes: string[] = [];
 
     await maybeRunScheduledReview({
       branch: async () => { throw new Error("not a git repository"); },
+      defaultBranch: async () => "main",
+      dismissed: async () => [],
       diff: async () => "",
       loadState: async () => ({}),
       saveState: async () => {},
-      runReview: async () => ({ artifactDir: null, summary: "" }),
+      runReview: async () => draftFor(""),
       note: (m) => { notes.push(m); },
       post: async (t) => { posts.push(t); },
     });
@@ -254,5 +272,42 @@ describe("the loop around the decision", () => {
     expect(h.reviews).toEqual([]);
     // The hash is already what it was: nothing to write.
     expect(h.saved).toEqual([]);
+  });
+
+  test("a project whose trunk is not called main is not reviewed on it", async () => {
+    const hash = diffHash("diff --git a b");
+    const h = harness({ branch: "develop", defaultBranch: "develop", state: { lastSeenHash: hash } });
+
+    await maybeRunScheduledReview(h.deps);
+
+    expect(h.reviews).toEqual([]);
+  });
+
+  test("the request names what the operator already dismissed", async () => {
+    const hash = diffHash("diff --git a b");
+    const h = harness({ state: { lastSeenHash: hash }, dismissed: ["Лишний await"] });
+
+    await maybeRunScheduledReview(h.deps);
+
+    expect(h.reviews[0]).toContain("- Лишний await");
+  });
+});
+
+describe("one pass over the projects", () => {
+  test("every enabled project is reviewed, and one failure does not stop the rest", async () => {
+    const fake = new FakeSql();
+    fake.program("FROM projects", { rows: [
+      { id: 1, name: "one", path: "/p/one", forum_topic_id: 5, auto_review: true },
+      { id: 2, name: "two", path: "/p/two", forum_topic_id: null, auto_review: true },
+    ] });
+    const seen: string[] = [];
+
+    await runScheduledReviews(fake.sql as never, async () => ({ ok: true, output: "" }), async (target) => {
+      seen.push(target.name);
+      if (target.name === "one") throw new Error("boom");
+    });
+
+    // The helyx checkout is not a registered project here, and still takes part.
+    expect(seen).toEqual(["helyx", "one", "two"]);
   });
 });

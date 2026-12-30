@@ -1,9 +1,8 @@
 // Skills Toolkit — Phase A: inline shell preprocessor.
 //
 // Security:
-// - shell exec runs in helyx host process; PRD treats SKILL.md authors as trusted,
-//   but agent-created bodies (Phase C) are LLM-generated and reviewed via Telegram
-//   approval before they can be saved.
+// - shell exec runs in helyx host process; only SKILL.md files on disk come here,
+//   and their authors are trusted. Agent-created bodies from the database never do.
 // - env passed to Bun.spawn is an explicit allowlist, NOT process.env, so commands
 //   cannot read DEEPSEEK_API_KEY / DATABASE_URL / etc. via `!`echo $X`` injection.
 

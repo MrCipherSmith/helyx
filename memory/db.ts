@@ -1170,6 +1170,84 @@ const migrations: Migration[] = [
       await tx`ALTER TABLE providers DROP COLUMN IF EXISTS streams`;
     },
   },
+  {
+    version: 58,
+    name: "permission_requests.always_pattern — what Always will remember",
+    up: async (tx) => {
+      // Only the channel sees the command itself; the buttons are handled in
+      // the bot and the Mini App. NULL means the request can be allowed once
+      // but not remembered.
+      await tx`ALTER TABLE permission_requests ADD COLUMN IF NOT EXISTS always_pattern TEXT`;
+    },
+    down: async (tx) => {
+      await tx`ALTER TABLE permission_requests DROP COLUMN IF EXISTS always_pattern`;
+    },
+  },
+  {
+    version: 59,
+    name: "review_cards + projects.auto_review — scheduled review per project, findings in Telegram",
+    up: async (tx) => {
+      // NULL means "never set": off for every project except the helyx checkout
+      // itself, which was reviewed before this column existed.
+      await tx`ALTER TABLE projects ADD COLUMN IF NOT EXISTS auto_review BOOLEAN`;
+      await tx`
+        CREATE TABLE IF NOT EXISTS review_cards (
+          id           SERIAL PRIMARY KEY,
+          project_id   INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+          project_name TEXT NOT NULL,
+          branch       TEXT NOT NULL,
+          head         TEXT NOT NULL,
+          reports      JSONB NOT NULL,
+          findings     JSONB NOT NULL,
+          status       TEXT NOT NULL DEFAULT 'open'
+                       CHECK (status IN ('open', 'fixing', 'skipped', 'superseded')),
+          chat_id      TEXT,
+          message_id   INTEGER,
+          created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+          decided_at   TIMESTAMPTZ
+        )
+      `;
+      await tx`CREATE INDEX IF NOT EXISTS idx_review_cards_branch ON review_cards(project_id, branch, status)`;
+    },
+    down: async (tx) => {
+      await tx`DROP TABLE IF EXISTS review_cards`;
+      await tx`ALTER TABLE projects DROP COLUMN IF EXISTS auto_review`;
+    },
+  },
+  {
+    version: 60,
+    name: "message_queue.seen_at / answered_at — proof that Claude got a message, and when it was answered",
+    up: async (tx) => {
+      // `delivered` only means the notification was written to a pipe. `seen_at`
+      // is Claude Code's own transcript entry for the message, `answered_at` the
+      // first reply after it. NULL means "not confirmed", never "lost".
+      await tx`ALTER TABLE message_queue ADD COLUMN IF NOT EXISTS seen_at TIMESTAMPTZ`;
+      await tx`ALTER TABLE message_queue ADD COLUMN IF NOT EXISTS answered_at TIMESTAMPTZ`;
+      // A row that goes back on the queue starts over. In a trigger because five
+      // places re-queue rows, and one that forgot would hide the next loss
+      // behind the previous delivery's mark.
+      await tx.unsafe(`
+        CREATE OR REPLACE FUNCTION reset_message_queue_proof() RETURNS trigger AS $$
+        BEGIN
+          NEW.seen_at := NULL;
+          NEW.answered_at := NULL;
+          RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+        DROP TRIGGER IF EXISTS message_queue_reset_proof ON message_queue;
+        CREATE TRIGGER message_queue_reset_proof
+          BEFORE UPDATE OF delivered ON message_queue
+          FOR EACH ROW WHEN (NEW.delivered = false)
+          EXECUTE FUNCTION reset_message_queue_proof();
+      `);
+    },
+    down: async (tx) => {
+      await tx`DROP TRIGGER IF EXISTS message_queue_reset_proof ON message_queue`;
+      await tx`DROP FUNCTION IF EXISTS reset_message_queue_proof()`;
+      await tx`ALTER TABLE message_queue DROP COLUMN IF EXISTS answered_at`;
+      await tx`ALTER TABLE message_queue DROP COLUMN IF EXISTS seen_at`;
+    },
+  },
 ];
 
 // --- Public API ---

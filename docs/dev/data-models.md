@@ -382,8 +382,8 @@ Migration v40.
 
 **Indexes:** `name`, `(status, last_used_at DESC)`, `source_session_id`.
 
-**Written by:** `propose_skill` MCP tool, curator.
-**Read by:** `list_agent_skills`, `skill_view`, `save_skill` MCP tools, curator.
+**Written by:** nothing since skill proposals and the curator were removed, except `skill_view`, which updates `use_count` and `last_used_at`.
+**Read by:** `list_agent_skills`, `skill_view` MCP tools.
 
 ---
 
@@ -408,7 +408,7 @@ Migration v41.
 
 **Indexes:** `created_at DESC`, `purpose`.
 
-**Written by:** any auxiliary LLM call (memory reconciliation, summarization, curator).
+**Written by:** any auxiliary LLM call (such as voice recaps).
 **Read by:** cost tracking, diagnostics.
 
 ---
@@ -441,8 +441,7 @@ Migration v42.
 
 **Index:** `started_at DESC`.
 
-**Written by:** curator job.
-**Read by:** `curator_status` MCP tool, Telegram curator report.
+**Written by:** nothing. The curator was removed; the table keeps its history.
 
 ---
 
@@ -465,10 +464,9 @@ Migration v43.
 
 **Index:** `(status, created_at DESC)`.
 
-**Purpose:** Human-approval queue for risky curator actions (consolidate, patch). Rows expire implicitly after 24 hours — `getPendingCuratorActions()` filters by `created_at > now() - interval '24 hours'`.
+**Purpose:** Human-approval queue for risky curator actions (consolidate, patch). Rows expire implicitly after 24 hours.
 
-**Written by:** curator job after generating risky proposals.
-**Read by:** Telegram inline button handler (`[Approve]` / `[Skip]`).
+**Written by:** nothing. The curator was removed; the table keeps its history.
 
 ---
 

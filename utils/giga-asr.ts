@@ -122,6 +122,8 @@ export async function transcribeResidentGiga(buf: ArrayBuffer, fileName: string,
   await start();
   const c = child;
   if (!c) throw new Error("GigaAM process is gone");
+  // The idle countdown restarts after this message; it must not fire during it.
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   const id = nextId++;
   const path = `/tmp/giga-asr-${Date.now()}-${crypto.randomUUID()}.f32`;
   await Bun.write(path, new Uint8Array(audio.samples.buffer, audio.samples.byteOffset, audio.samples.byteLength));
@@ -136,7 +138,6 @@ export async function transcribeResidentGiga(buf: ArrayBuffer, fileName: string,
     const stdin = c.stdin as unknown as { write(s: string): number; flush(): void };
     stdin.write(JSON.stringify({ id, path, sampleRate: audio.sampleRate }) + "\n");
     stdin.flush();
-  });
-  armIdle();
+  }).finally(() => { if (child === c) armIdle(); });
   return text.trim() || null;
 }

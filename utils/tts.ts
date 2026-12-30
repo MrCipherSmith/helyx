@@ -201,6 +201,7 @@ Rules:
 /**
  * Normalize text for TTS via Groq llama-3.1-8b-instant (~250ms).
  * Falls back to OpenRouter if Groq unavailable.
+ * Runs only with TTS_LLM_NORMALIZE=true.
  * Returns the original text on error/timeout — TTS is never blocked.
  */
 async function normalizeForSpeech(text: string, isRussian: boolean): Promise<string> {
@@ -479,14 +480,15 @@ async function synthesizeKokoro(text: string): Promise<Buffer | null> {
 /**
  * Convert text to speech.
  * Provider selection via TTS_PROVIDER env var:
- *   "auto"   — Piper → Yandex, then no voice (Russian — Groq is English-only), Piper → Kokoro → Groq (English)
- *   "giga"   — GigaEdge (Sber) first for Russian, needs GIGA_ENGINE; then the auto chain
+ *   "auto"   — Piper → Yandex, then no voice (Russian); Piper, then no voice (English)
+ *   "giga"   — same as "auto"; names GigaEdge (Sber), which "auto" already tries first for Russian when GIGA_ENGINE is set
  *   "piper"  — local Piper only (Russian, offline)
  *   "yandex" — Yandex SpeechKit only (Russian, best quality)
  *   "kokoro" — local Kokoro only (English, offline)
  *   "openai" — OpenAI TTS only (multilingual)
  *   "groq"   — Groq Orpheus only (English)
  *   "none"   — TTS disabled
+ * kokoro, openai and groq are never reached by "auto", only by name.
  * Returns audio buffer + format ('mp3' | 'wav') or null on failure/disabled.
  */
 export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3" | "wav" | "ogg" } | null> {
@@ -504,8 +506,22 @@ export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3
   const totalLettersRaw  = cyrillicCountRaw + latinCountRaw;
   const isRussian = totalLettersRaw === 0 ? true : cyrillicCountRaw / totalLettersRaw >= 0.4;
 
-  // LLM-normalize before TTS: convert paths, symbols, code to natural speech
-  const normalized = await normalizeForSpeech(stripped, isRussian);
+  // E1 — the external boundary, checked before the text leaves for anyone. The
+  // normalizer below is a remote LLM (Groq/OpenRouter) even when the voice is
+  // local, so scanning only in front of the synthesiser came too late. Scanning
+  // here also sees the text as written: rewriting it for speech or into Cyrillic
+  // can disguise a key without hiding it from a listener.
+  //
+  // A finding, or a scanner that cannot run, costs a natural reading and a remote
+  // voice, never a reply: the text is read as it is by local Piper and the
+  // substitution is recorded. Local providers (Piper/Kokoro) are not a crossing.
+  const boundary = await guardOutbound(stripped, "E1-remote-tts");
+  const remoteAllowed = boundary.cross;
+
+  // LLM-normalize before TTS, when asked for: convert paths, symbols, code to natural speech
+  const normalized = remoteAllowed && CONFIG.TTS_LLM_NORMALIZE
+    ? await normalizeForSpeech(stripped, isRussian)
+    : stripped;
 
   // Guard: if normalization changed the language (LLM returned wrong-language text despite
   // instructions), fall back to stripped original so the TTS model gets the right language.
@@ -536,14 +552,6 @@ export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3
 
   const wrap = (buf: Buffer | null, fmt: "mp3" | "wav" | "ogg") => buf ? { buf, fmt } : null;
 
-  // E1 — the external boundary. Before the reply text leaves for a remote
-  // synthesiser (Yandex/Groq/OpenAI — services the operator does not control) it
-  // is scanned. A finding, or a scanner that cannot run, costs a locally
-  // synthesised voice, never a reply: synthesis falls through to local Piper and
-  // the substitution is recorded. Local providers (Piper/Kokoro) are not a
-  // crossing and are never gated.
-  const boundary = await guardOutbound(clean, "E1-remote-tts");
-  const remoteAllowed = boundary.cross;
   const piperSubstitute = async (): Promise<{ buf: Buffer; fmt: "mp3" | "wav" | "ogg" } | null> => {
     channelLogger.warn(
       { crossing: "E1-remote-tts", reason: boundary.reason },
@@ -582,8 +590,8 @@ export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3
     return synthesizeGroq(clean).then(b => wrap(b, "wav"));
   }
 
-  // auto (Russian): Piper → Yandex, then no voice (Groq is English-only — never used for Russian)
-  // auto (English): Piper(EN) → Kokoro → Groq
+  // auto (Russian): GigaEdge (with GIGA_ENGINE) → Piper → Yandex, then no voice
+  // auto (English): Piper(EN), then no voice
   //
   // Yandex used to be first here, for handling mixed Russian/English text
   // better than a local model does. It is second now by decision rather than by
@@ -620,58 +628,24 @@ export async function synthesize(text: string): Promise<{ buf: Buffer; fmt: "mp3
       }
     }
 
-    // Piper and Yandex are the only Russian-capable engines in this chain.
-    // Groq Orpheus below is English-only (see synthesizeGroq's docstring) —
-    // falling through to it here would speak Russian text with a voice that
-    // has no Russian phonemes. Stop and report no voice, matching the
-    // !remoteAllowed early return further down for the same "nothing left to
-    // try" situation.
     channelLogger.warn(
       {},
       "tts: Russian text but Piper and Yandex both failed or are unconfigured; no Russian-capable voice available",
     );
     return null;
-  } else {
-    try {
-      const buf = await synthesizePiper(clean, false);
-      if (buf) {
-        channelLogger.info({}, "tts: provider=piper-en");
-        return { buf, fmt: "wav" };
-      }
-    } catch {
-      // fall through to Kokoro
-    }
-    try {
-      const buf = await synthesizeKokoro(clean);
-      if (buf) {
-        channelLogger.info({}, "tts: provider=kokoro");
-        return { buf, fmt: "wav" };
-      }
-    } catch {
-      // fall through to Groq
-    }
-  }
-
-  // The last resort in auto mode is Groq — a remote crossing. If the boundary
-  // withheld it, the local attempts above have already run; there is no remote
-  // escalation to make, so record the withheld crossing and return no voice. The
-  // text reply is unaffected — it left before any of this.
-  if (!remoteAllowed) {
-    channelLogger.warn(
-      { crossing: "E1-remote-tts", reason: boundary.reason },
-      "tts: external boundary withheld remote fallback, no local voice available",
-    );
-    return null;
   }
 
   try {
-    channelLogger.info({ isRussian }, "tts: provider=groq (english-only fallback)");
-    const buf = await synthesizeGroq(clean);
-    return wrap(buf, "wav");
+    const buf = await synthesizePiper(clean, false);
+    if (buf) {
+      channelLogger.info({}, "tts: provider=piper-en");
+      return { buf, fmt: "wav" };
+    }
   } catch (err) {
-    channelLogger.error({ err }, "tts: all providers failed");
-    return null;
+    channelLogger.warn({ err }, "tts: Piper failed");
   }
+  channelLogger.warn({}, "tts: English text but Piper failed or has no English voice; no voice sent");
+  return null;
 }
 
 function voiceFilename(fmt: "mp3" | "wav" | "ogg"): string {

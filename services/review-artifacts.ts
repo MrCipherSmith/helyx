@@ -36,6 +36,8 @@ export interface GitContext {
 export interface RunMeta {
   /** How the run started: a person, a schedule, a command. */
   trigger: string;
+  /** The reviewed project; unset for a manual run in the current checkout. */
+  project?: string;
   /** The request as asked, not the assembled prompt. */
   prompt: string;
   git: GitContext;
@@ -67,7 +69,10 @@ export function branchSlug(branch: string): string {
  */
 export function runDirName(meta: RunMeta): string {
   const stamp = new Date(meta.startedAt).toISOString().replace(/[:]/g, "-").replace(/\..+$/, "");
-  return `${stamp}-${branchSlug(meta.git.branch)}`;
+  // The project is part of what follows the stamp, so pruning keeps the newest
+  // run of each project's branch rather than of each branch name.
+  const project = meta.project ? `${branchSlug(meta.project)}-` : "";
+  return `${stamp}-${project}${branchSlug(meta.git.branch)}`;
 }
 
 export function renderRunJson(result: ReviewRunResult, meta: RunMeta): string {
@@ -78,6 +83,7 @@ export function renderRunJson(result: ReviewRunResult, meta: RunMeta): string {
       finishedAt: new Date(meta.finishedAt).toISOString(),
       durationMs: meta.finishedAt - meta.startedAt,
       trigger: meta.trigger,
+      project: meta.project ?? null,
       git: meta.git,
       prompt: meta.prompt,
       mode: result.mode,
@@ -108,6 +114,7 @@ export function renderReportMd(result: ReviewRunResult, meta: RunMeta): string {
     `Version: ${ARTIFACT_VERSION}.0.0`,
     `Date: ${new Date(meta.startedAt).toISOString()}`,
     `Trigger: ${meta.trigger}`,
+    ...(meta.project ? [`Project: ${meta.project}`] : []),
     `Diff: ${meta.git.diffBytes} bytes`,
     `Mode: ${result.mode}`,
     "",

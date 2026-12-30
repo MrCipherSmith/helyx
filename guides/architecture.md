@@ -35,6 +35,7 @@ helyx/
 │       ├── system.ts        # /system — admin-only start/stop/restart panel
 │       ├── model.ts         # /model + set_model: callbacks
 │       ├── providers.ts     # /providers — provider backends + model picker
+│       ├── review-card.ts   # Review card buttons, /reviewers_auto
 │       ├── reviewers.ts     # /reviewers — code-review provider config
 │       ├── remote-control.ts # /remote_control + rc: callbacks
 │       ├── resume.ts        # /resume — restore last session summary
@@ -57,6 +58,7 @@ helyx/
 │   ├── tools.ts             # MCP tool registry and CallTool dispatch
 │   ├── status.ts            # Live status message lifecycle
 │   ├── poller.ts            # message_queue polling loop
+│   ├── delivery-proof.ts    # confirms from the transcript that Claude got a message
 │   └── telegram.ts          # HTML formatting helpers
 │
 ├── services/                # Domain service layer (typed wrappers over SQL)
@@ -74,7 +76,7 @@ helyx/
 │
 ├── sessions/                # Session lifecycle and routing
 │   ├── manager.ts           # SessionManager — in-memory registry, DB sync
-│   ├── router.ts            # routeMessage() → { mode: "cli"|"standalone"|"disconnected" }
+│   ├── router.ts            # routeMessage() → { mode: "cli"|"standalone"|"disconnected"|"unselected" }
 │   └── delete.ts            # deleteSessionCascade() — removes all related rows
 │
 ├── memory/                  # Memory and knowledge subsystems
@@ -206,6 +208,7 @@ Each Claude CLI process spawns `channel/index.ts` as an MCP stdio server. Multip
 1. `index.ts` parses env vars (`TELEGRAM_BOT_TOKEN`, `DATABASE_URL`, `CHANNEL_SOURCE`)
 2. `session.ts` registers or reuses a session in the DB
 3. `poller.ts` starts polling `message_queue` every 500ms
+   and `delivery-proof.ts` watches the session transcript for each message handed over (`seen_at`, `answered_at`)
 4. `tools.ts` registers MCP tools: `reply`, `update_status`, `remember`, etc.
 5. `permissions.ts` watches for new permission requests and forwards them to Telegram
 6. Reads JSON-RPC from stdin until EOF (Claude CLI closes pipe on exit)
@@ -293,7 +296,7 @@ channel/permissions.ts polls → reads status → sends JSON-RPC response to Cla
 Claude CLI continues (if approved) or aborts tool (if rejected)
 ```
 
-"Always" also writes `ToolName(*)` pattern to `settings.local.json` so future requests are auto-approved without Telegram.
+"Always" also remembers the request for this project: `ToolName(*)` for most tools, and for Bash only that exact command. A command that was shortened or contained a hidden secret is allowed once.
 
 ---
 

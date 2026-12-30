@@ -109,7 +109,7 @@ if ! check bun; then
 fi
 
 if ! check claude; then
-  echo -e "    ${DIM}Install: npm install -g @anthropic-ai/claude-code${NC}"
+  echo -e "    ${DIM}Install: npm install -g @anthropic-ai/claude-code@stable${NC}"
   echo -e "    ${DIM}Optional — needed only for Claude Code sessions${NC}"
 fi
 
@@ -128,9 +128,23 @@ echo -e "\n${BOLD}Installing helyx...${NC}"
 
 if [ -d "$INSTALL_DIR/.git" ]; then
   echo -e "  ${CYAN}Updating${NC} existing installation at $INSTALL_DIR"
-  git -C "$INSTALL_DIR" pull --ff-only 2>/dev/null || {
-    echo -e "  ${DIM}Pull failed (local changes?), skipping update${NC}"
-  }
+  # The installer clones a tag, which leaves no branch: `git pull` then says
+  # "up to date" for ever. Only a developer's own checkout is on a branch.
+  if git -C "$INSTALL_DIR" symbolic-ref -q HEAD >/dev/null; then
+    UPDATED=0
+    git -C "$INSTALL_DIR" pull --ff-only && UPDATED=1
+  else
+    UPDATED=0
+    git -C "$INSTALL_DIR" fetch --depth 1 --force origin "refs/tags/$VERSION:refs/tags/$VERSION" \
+      && git -C "$INSTALL_DIR" checkout -q "refs/tags/$VERSION" \
+      && UPDATED=1
+  fi
+  if [ "$UPDATED" -ne 1 ]; then
+    # Stop here: going on would pull a newer image over older code.
+    echo -e "\n  ${RED}Could not update the code; nothing was changed.${NC}"
+    echo -e "  ${DIM}Local changes are the usual reason: git -C $INSTALL_DIR status${NC}\n"
+    exit 1
+  fi
   INSTALLED_VERSION=$(git -C "$INSTALL_DIR" describe --tags --exact-match 2>/dev/null \
     || git -C "$INSTALL_DIR" rev-parse --short HEAD)
   echo -e "  ${GREEN}✓${NC} version $INSTALLED_VERSION"
@@ -145,7 +159,11 @@ fi
 
 echo -e "  ${CYAN}Installing${NC} dependencies..."
 cd "$INSTALL_DIR"
-bun install --silent 2>/dev/null || bun install
+# Exactly the locked versions, which also keeps the checkout clean for the next
+# update. Releases before the lockfile was committed have none to hold to.
+FROZEN=""
+git ls-files --error-unmatch bun.lock >/dev/null 2>&1 && FROZEN="--frozen-lockfile"
+bun install $FROZEN --silent 2>/dev/null || bun install $FROZEN
 
 # --- Install CLI wrapper ---
 

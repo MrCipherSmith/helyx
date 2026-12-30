@@ -22,10 +22,10 @@ import { startHostIngress } from "./host-ingress.ts";
 import { summarizeTmuxHost, parseScopeState, TMUX_HEALTH_NAME } from "../sessions/tmux-server.ts";
 import { parseWindowNames } from "../sessions/tmux-windows.ts";
 import { encodeSnapshot, HOST_STATE_SNAPSHOT } from "../sessions/restore-plan.ts";
-import { runCurator, getLastCuratorRun } from "../utils/curator.ts";
 import { takeRestartLease, releaseRestartLease, heldMessage } from "../utils/restart-lease.ts";
-import { sendCuratorSummary } from "../utils/skill-approval.ts";
 import { authorizeRestart, GATED_RESTART_COMMANDS } from "./restart-gate.ts";
+import { requeueUnansweredForProject } from "../services/requeue-on-stop.ts";
+import { isValidProjectName } from "../utils/project-name.ts";
 
 const BOT_DIR = resolve(import.meta.dir, "..");
 const CLI = resolve(BOT_DIR, "cli.ts");
@@ -51,84 +51,6 @@ const postgres = (await import("postgres")).default;
 const sql = postgres(process.env.DATABASE_URL, { max: 3 });
 
 console.log("[admin-daemon] started, polling for commands...");
-
-// Curator cron — default: Sundays at 03:00 UTC. Supports DOW + H + M fields
-// (day-of-month and month positions are ignored by design — see PRD Phase B).
-const CURATOR_CRON = process.env.HELYX_CURATOR_CRON ?? "0 3 * * 0";
-const [curatorMin, curatorHour, , , curatorDow] = CURATOR_CRON.split(" ");
-const CURATOR_RUN_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24h between runs
-const CURATOR_CHECK_INTERVAL_MS = 5 * 60 * 1000; // poll every 5 min — narrows the firing window
-
-// Persisted across restarts via curator_runs.MAX(started_at) so a crash
-// in the firing window does NOT cause double-runs after restart.
-let lastCuratorRunMs = 0;
-
-async function loadLastCuratorRun(): Promise<void> {
-  try {
-    const row = await getLastCuratorRun();
-    if (row) lastCuratorRunMs = new Date(row.started_at).getTime();
-  } catch (err) {
-    console.warn("[admin-daemon] failed to load last curator run:", err);
-  }
-}
-
-function isCronMatch(now: Date): boolean {
-  const dow = String(now.getUTCDay());
-  const hour = now.getUTCHours();
-  const min = now.getUTCMinutes();
-
-  const dowOk = curatorDow === "*"
-    || curatorDow === dow
-    || (curatorDow.includes(",") && curatorDow.split(",").includes(dow));
-  const hourOk = curatorHour === "*" || hour === parseInt(curatorHour, 10);
-  // Window of CURATOR_CHECK_INTERVAL_MS / 60_000 minutes from the scheduled minute.
-  const targetMin = curatorMin === "*" ? -1 : parseInt(curatorMin, 10);
-  const minOk = curatorMin === "*"
-    || (min >= targetMin && min < targetMin + Math.ceil(CURATOR_CHECK_INTERVAL_MS / 60_000));
-
-  return dowOk && hourOk && minOk;
-}
-
-async function maybeRunCurator() {
-  if (process.env.HELYX_CURATOR_PAUSED === "true") return;
-  const now = new Date();
-  if (!isCronMatch(now)) return;
-  if (Date.now() - lastCuratorRunMs <= CURATOR_RUN_INTERVAL_MS) return;
-
-  console.log("[admin-daemon] running curator...");
-  lastCuratorRunMs = Date.now();
-  try {
-    const r = await runCurator();
-    console.log("[admin-daemon] curator:", r.status, r.summary);
-    const supervisorChat = process.env.SUPERVISOR_CHAT_ID;
-    const supervisorTopic = process.env.SUPERVISOR_TOPIC_ID
-      ? parseInt(process.env.SUPERVISOR_TOPIC_ID, 10) || undefined
-      : undefined;
-    if (supervisorChat) {
-      await sendCuratorSummary(
-        {
-          examined: r.skillsExamined,
-          pinned: r.skillsPinned,
-          archived: r.skillsArchived,
-          proposedConsolidate: r.skillsProposedConsolidate,
-          proposedPatch: r.skillsProposedPatch,
-          costUsd: r.auxLlmCostUsd,
-          status: r.status,
-          error: r.errorMessage,
-        },
-        supervisorChat,
-        supervisorTopic,
-      );
-    }
-  } catch (err) {
-    console.error("[admin-daemon] curator error:", err);
-  }
-}
-
-await loadLastCuratorRun();
-setInterval(maybeRunCurator, CURATOR_CHECK_INTERVAL_MS);
-// Don't fire on startup — wait for the first interval tick. Otherwise a
-// daemon restart inside the firing window double-runs even with the 24h gate.
 
 // Recover stuck commands from previous crash
 await sql`UPDATE admin_commands SET status = 'pending', updated_at = now()
@@ -525,6 +447,11 @@ async function processCommand(row: { id: bigint; command: string; payload: any }
         // not in `projects` at all.
         const [configured] = await sql`SELECT name FROM projects WHERE path = ${path}`;
         const name = (configured?.name as string | undefined) ?? path.split("/").pop() ?? path;
+        // The name reaches the same shell the path does. `helyx add` validates
+        // it; a row written any other way has not been through that check.
+        if (!isValidProjectName(name)) {
+          result = { ok: false, output: `invalid project name: ${name}` }; break;
+        }
         // Add window to existing tmux session or start a new session
         const hasSession = await runShell("tmux has-session -t bots 2>/dev/null");
         if (hasSession.ok) {
@@ -879,7 +806,7 @@ async function processCommand(row: { id: bigint; command: string; payload: any }
         }
         if (!name) { result = { ok: false, output: "missing name" }; break; }
         // Validate name to prevent shell injection
-        if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
+        if (!isValidProjectName(name)) {
           result = { ok: false, output: `invalid project name: ${name}` }; break;
         }
         // A2 — gated, `full` downtime: nothing restarts a stopped project's
@@ -893,25 +820,12 @@ async function processCommand(row: { id: bigint; command: string; payload: any }
         // No lease: proj_stop never took one.
         const authorized = await authorizeOrRefuse();
         if (!authorized.ok) { result = authorized.result; break; }
-        // Reset in-flight messages (delivered=true but Claude not yet responded) so they
-        // get re-delivered to the new session after restart. Only touches messages from
-        // the last 30 min — older ones were almost certainly already processed.
-        // claimed_at is cleared alongside delivered (flow 065 AC8): the poller's
-        // dequeue query now filters on `claimed_at IS NULL`, so a row left with
-        // delivered=false but claimed_at still set from its original claim would
-        // never be re-selected — silently stuck instead of re-delivered.
+        // Give back what Claude was handed and had not answered, so the next
+        // session gets it. Answered messages stay answered.
         if (project_id) {
-          const resetResult = await sql`
-            UPDATE message_queue SET delivered = false, claimed_at = NULL
-            WHERE session_id IN (
-              SELECT id FROM sessions WHERE project_id = ${project_id} AND source = 'remote'
-            )
-              AND delivered = true
-              AND forwarded_at IS NULL
-              AND created_at > NOW() - INTERVAL '30 minutes'
-          `;
-          if (resetResult.count > 0) {
-            console.log(`[admin-daemon] proj_stop: reset ${resetResult.count} in-flight message(s) for project ${project_id}`);
+          const requeued = await requeueUnansweredForProject(sql, Number(project_id));
+          if (requeued > 0) {
+            console.log(`[admin-daemon] proj_stop: re-queued ${requeued} unanswered message(s) for project ${project_id}`);
           }
         }
         // Kill ALL windows for this project — tmux only kills the first match per call.

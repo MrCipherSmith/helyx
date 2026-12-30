@@ -141,23 +141,6 @@ describe("stripReasoning", () => {
 });
 
 describe("the definitions reach beyond the modules that import them", () => {
-  test("the prompt tells the model the same name rule the validator enforces", async () => {
-    // prompts/skill-distillation.md states the rule in prose for the LLM that
-    // generates skill names. It is not TypeScript, so the duplicate detector
-    // does not scan it — and if the two drifted, the model would confidently
-    // produce names the validator rejects.
-    const prompt = await Bun.file("prompts/skill-distillation.md").text();
-    const quoted = prompt.match(/regex \^\[a-z\]\[a-z0-9-\]\{0,63\}\$/);
-    expect(quoted).not.toBeNull();
-
-    // And the rule it quotes agrees with the implementation on the boundaries
-    // that matter.
-    expect(isValidSkillName("git-state")).toBe(true);
-    expect(isValidSkillName("a".repeat(64))).toBe(true);
-    expect(isValidSkillName("a".repeat(65))).toBe(false);
-    expect(isValidSkillName("Git-State")).toBe(false);
-  });
-
   test("the streaming path uses the same tags stripReasoning removes", () => {
     // claude/client.ts decides what to forward token by token and cannot wait
     // for a closing tag, so it needs the tags rather than the block pattern.

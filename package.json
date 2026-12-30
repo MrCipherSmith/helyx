@@ -27,7 +27,6 @@
     "test:coverage": "bun test --coverage --coverage-reporter=text --coverage-reporter=lcov tests/unit/ && bun scripts/coverage-summary.ts",
     "health": "bun run test:coverage && keryx test run && keryx health run",
     "dupes": "bun scripts/find-duplicate-definitions.ts",
-    "research:export": "bun scripts/research-export.ts",
     "cleanup:dry-run": "DRY_RUN=true bun cleanup/runner.ts"
   },
   "dependencies": {

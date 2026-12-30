@@ -29,14 +29,14 @@ Architecturally, Helyx is a durable, crash-tolerant orchestrator. All messages f
 - **Telegram as the control surface** — send messages, receive replies, approve tool permissions, and control sessions entirely from Telegram
 - **Forum Supergroup mode** — one Telegram forum topic per project; no `/switch` needed; status updates and permissions route to the correct topic automatically
 - **Dual MCP transport** — `channel.ts` (stdio, host) delivers messages into Claude Code; the MCP HTTP server (Docker) receives tool calls back out; both run simultaneously
-- **Voice transcription** — voice messages are transcribed via Groq Whisper (or local Whisper); replies can be synthesized as voice clips (Piper, Kokoro, Yandex, Groq, OpenAI TTS)
+- **Voice transcription** — voice messages are transcribed via Groq Whisper (or local Whisper); replies can be synthesized as voice clips (Piper, Yandex)
 - **Persistent memory** — long-term memory with pgvector semantic search; short-term conversation context with auto-summarization on session disconnect; LLM-driven deduplication (`rememberSmart`)
-- **Skills Toolkit** — Claude Code can propose new skills from session transcripts; you approve via Telegram inline button; a weekly curator auto-pins, archives, and consolidates skills
+- **Skills** — `skill_view` loads skill files with their inline shell expanded; skills saved earlier in the database stay readable, and their shell is never run
 - **Permission gating** — before any destructive tool call, Claude sends a Telegram message with approve/deny/always-allow buttons; auto-approve patterns eliminate repeat prompts for trusted tools
 - **Live status messages** — a "Thinking… (0:12)" spinner appears while Claude works, updates with tmux pane output, and resolves to a summary on reply
 - **Response guard** — if Claude Code does not reply within 5 minutes, a fallback message is sent and the supervisor investigates
 - **Multi-project parallel sessions** — each project runs in its own tmux window with a `run-cli.sh` auto-restart loop supervised by `admin-daemon`
-- **Web dashboard** — full React admin SPA at port 3847: sessions, memories, projects, permissions, logs, API stats, git browser, GitHub PR viewer
+- **Desktop dashboard** (hidden by default, `ENABLE_DESKTOP_DASHBOARD=true`) — full React admin SPA at port 3847: sessions, memories, projects, permissions, logs, API stats, git browser, GitHub PR viewer
 - **Telegram Mini App** — lightweight in-Telegram panel with git browser, permissions, process health, timeline, and session views
 - **Standalone mode** — bot can call the Anthropic API directly (or Google AI / OpenRouter / Ollama) without a Claude Code CLI session
 - **Crash-tolerant delivery** — `pending_replies` pre-mark, `LISTEN/NOTIFY` message bus, lease-based session ownership, and startup recovery all protect against data loss on process restart
@@ -90,7 +90,7 @@ Key design points:
 - **Two MCP transports.** `channel.ts` (stdio) pushes Telegram messages into Claude Code. The HTTP/SSE server in Docker receives tool calls (reply, remember, set_session_name) back out. Both run at the same time.
 - **Split deployment is architectural.** `StdioServerTransport` cannot cross container boundaries. TTS requires native host libraries. Admin operations (tmux, docker) require host shell access.
 - **Crash tolerance is layered.** Pending replies are pre-marked before Telegram sends. Session leases auto-expire on crash. The supervisor re-queues `proj_start` if a heartbeat goes stale.
-- **Skills are human-gated.** Claude proposes skills from transcripts; the user approves via Telegram; the curator runs weekly to pin, archive, or consolidate.
+- **Agents cannot add skills.** Only the operator puts skill files on disk.
 
 Full architecture details: [architecture.md](architecture.md)
 
@@ -209,9 +209,9 @@ Top commands per category. Full reference: [api-reference.md](api-reference.md)
 
 Claude Code connects to two MCP servers simultaneously. Both expose overlapping tool sets so Claude can use whichever transport is convenient.
 
-**stdio transport (`channel/`, host)** — 19 tools including `reply`, `remember`, `recall`, `update_status`, `send_poll`, `propose_skill`, `save_skill`, `curator_run`, and permission gating.
+**stdio transport (`channel/`, host)** — 14 tools including `reply`, `remember`, `recall`, `update_status`, `send_poll`, `skill_view`, and permission gating.
 
-**HTTP transport (`mcp/`, Docker :3847)** — 18 tools including all the above plus `set_session_name`, `list_sessions`, and `session_info`. The `set_session_name` call links both transports to the same DB session record.
+**HTTP transport (`mcp/`, Docker :3847)** — 15 tools including all the above plus `set_session_name`, `list_sessions`, and `session_info`. The `set_session_name` call links both transports to the same DB session record.
 
 Full tool schemas and parameter tables: [api-reference.md](api-reference.md#part-2-mcp-tools--stdio-channel-adapter)
 
@@ -219,7 +219,7 @@ Full tool schemas and parameter tables: [api-reference.md](api-reference.md#part
 
 ## Dashboard
 
-The web dashboard is served at `http://localhost:3847`. It provides:
+With `ENABLE_DESKTOP_DASHBOARD=true`, the web dashboard is served at `http://localhost:3847`. It provides:
 
 - **Overview** — system uptime, DB status, active sessions, 24h token usage
 - **Sessions** — list, rename, delete; message history; per-session token stats; git browser; GitHub PR viewer
@@ -242,15 +242,15 @@ Key environment variables. Full list and defaults: [onboarding.md](onboarding.md
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | Yes | Token from @BotFather |
 | `ALLOWED_USERS` | Yes | Comma-separated Telegram user IDs |
-| `ANTHROPIC_API_KEY` | Conditional | Required for Claude Code sessions and summarization; one of `ANTHROPIC_API_KEY`, `GOOGLE_AI_API_KEY`, `OPENROUTER_API_KEY`, or `OLLAMA_CHAT_MODEL` must be set |
+| `ANTHROPIC_API_KEY` | Optional | Session summaries and `/standalone`; `GOOGLE_AI_API_KEY`, `OPENROUTER_API_KEY` or `OLLAMA_CHAT_MODEL` work instead |
 | `POSTGRES_PASSWORD` | Yes | Password for the `helyx` DB user |
 | `DATABASE_URL` | Yes | Host-side PostgreSQL URL, e.g. `postgres://helyx:<pw>@localhost:5433/helyx` |
 | `OLLAMA_URL` | Recommended | Ollama embedding service, default `http://localhost:11434`; if absent, semantic recall is degraded |
 | `GROQ_API_KEY` | Optional | Enables Groq Whisper transcription and Groq TTS |
-| `TTS_PROVIDER` | Optional | `auto` / `piper` / `yandex` / `kokoro` / `openai` / `groq` / `none`; default `auto` |
+| `TTS_PROVIDER` | Optional | `auto` / `piper` / `yandex` / `none`; default `auto` |
 | `PORT` | Optional | MCP server and dashboard port; default `3847` |
 | `TELEGRAM_WEBHOOK_SECRET` | Conditional | Required in webhook mode |
-| `SUPERVISOR_CHAT_ID` | Optional | Telegram chat for supervisor alerts and curator summaries |
+| `SUPERVISOR_CHAT_ID` | Optional | Telegram chat for supervisor alerts |
 | `HOST_PROJECTS_DIR` | Optional | Host projects directory mounted read-only into Docker; default `$HOME/bots` |
 | `KNOWLEDGE_BASE` | Optional | Path to an `AGENTS.md` catalog for `/skills` and `/rules` |
 
@@ -281,7 +281,7 @@ Key environment variables. Full list and defaults: [onboarding.md](onboarding.md
 | Validation | Zod v4 — config schemas and MCP tool schemas |
 | Frontend | React + Vite (TypeScript/TSX) — two independent SPAs |
 | Logging | Pino v10 — structured JSON to stdout |
-| TTS | kokoro-js v1.2 + Piper binary; Yandex / Groq / OpenAI as alternatives |
+| TTS | Piper binary; Yandex SpeechKit |
 | Containerization | Docker multi-stage build (`oven/bun:1`) + Docker Compose |
 | Testing | Bun test runner (109 unit test files, 1902 tests) + Playwright E2E (api + dashboard) |
 | AI SDKs | @anthropic-ai/sdk, Google AI, Ollama, OpenRouter |

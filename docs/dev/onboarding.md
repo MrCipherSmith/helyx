@@ -27,7 +27,7 @@ For a deeper look at how the components fit together, see [architecture.md](arch
 | **tmux** | For managing Claude Code session panes on the host. |
 | **Claude Code CLI** (`claude`) | Install from Anthropic. Must be on `$PATH`. |
 | **Telegram Bot Token** | Create a bot via [@BotFather](https://t.me/BotFather) in Telegram. |
-| **Anthropic API key** | Required for Claude Code sessions (and optionally for standalone mode). Alternatively: Google AI, OpenRouter, or Ollama for standalone mode only. |
+| **LLM API key** (optional) | For session summaries and `/standalone`: Anthropic, Google AI, OpenRouter, or a local Ollama. Claude Code sessions do not use it. |
 | **Ollama** (optional but recommended) | Local embedding service (`nomic-embed-text`) for semantic memory search. Install from [ollama.com](https://ollama.com). |
 
 ---
@@ -63,7 +63,8 @@ The wizard walks through 7 sections of questions, then automatically performs al
 - Bot Token from [@BotFather](https://t.me/BotFather) — required.
 - Your Telegram User ID — required. Send `/start` to [@userinfobot](https://t.me/userinfobot) to find it. This value is set as `ALLOWED_USERS`.
 
-**3. LLM Provider** (used in standalone mode and for internal summarization)
+**3. LLM provider** (optional; used for session summaries and `/standalone`)
+- `None` (default) — Claude Code sessions work without it.
 - `Anthropic` — asks for API key; sets `CLAUDE_MODEL=claude-sonnet-4-20250514`.
 - `Google AI` — asks for API key and model (default: `gemma-4-31b-it`).
 - `OpenRouter` — asks for API key and model (default: `qwen/qwen3-235b-a22b:free`).
@@ -73,7 +74,7 @@ The wizard walks through 7 sections of questions, then automatically performs al
 
 The wizard auto-detects Ollama at `localhost:11434`. If found, it offers to configure:
 - Embedding model (default: `nomic-embed-text`) — powers semantic memory search (`recall`).
-- Summarization model (default: `geekom-model-1`) — used for session summaries and skill curation.
+- Summarization model (default: `geekom-model-1`) — used for session summaries.
 
 If Ollama is not detected, memory is stored without embeddings (no semantic search, data is preserved).
 
@@ -88,12 +89,9 @@ If Ollama is not detected, memory is stored without embeddings (no semantic sear
 
 | Option | Notes |
 |--------|-------|
-| `auto` (default) | Tries Piper → Yandex → Groq in order |
+| `auto` (default) | Tries Piper, then Yandex for Russian |
 | `Piper` | Local offline TTS. Multi-select voice catalog: EN, RU, DE, ES, FR voices. Can download models during setup. |
 | `Yandex SpeechKit` | Cloud TTS, best Russian quality. Asks for API key, Folder ID, voice (alena/filipp/jane/omazh/zahar), language. |
-| `Kokoro` | Local offline, English. Asks for precision (q8/q4/fp16/fp32) and voice name. |
-| `OpenAI TTS` | Multilingual. Asks for OpenAI API key. |
-| `Groq Orpheus` | English only. Reuses the Groq key from step 5. |
 | `Disable TTS` | Bot replies as text only. |
 
 **7. Database and server**
@@ -133,7 +131,7 @@ Edit `.env`. The variables below are required or commonly needed:
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | **Yes** | Token from @BotFather. |
 | `ALLOWED_USERS` | **Yes** | Comma-separated Telegram user IDs. Get yours from [@userinfobot](https://t.me/userinfobot). Omit only if `ALLOW_ALL_USERS=true`. |
-| `ANTHROPIC_API_KEY` | Conditional | Required for Claude API calls (standalone mode, summarization). One of `ANTHROPIC_API_KEY`, `GOOGLE_AI_API_KEY`, `OPENROUTER_API_KEY`, or `OLLAMA_CHAT_MODEL` must be set. |
+| `ANTHROPIC_API_KEY` | Optional | Session summaries and `/standalone`. `GOOGLE_AI_API_KEY`, `OPENROUTER_API_KEY` or `OLLAMA_CHAT_MODEL` work instead. |
 | `POSTGRES_PASSWORD` | **Yes** | Password for the `helyx` DB user. Used by Docker Compose. |
 | `DATABASE_URL` | **Yes** | For the host-side processes (`channel.ts`, `admin-daemon`). Docker Compose overrides this internally. Use `postgres://helyx:<password>@localhost:5433/helyx` when connecting from the host. |
 | `OLLAMA_URL` | Recommended | URL of the Ollama service. Default: `http://localhost:11434`. Used for `nomic-embed-text` embeddings (semantic memory search). If unreachable, memories are stored without embeddings — recall/search is degraded. |
@@ -141,10 +139,10 @@ Edit `.env`. The variables below are required or commonly needed:
 | `OLLAMA_PROXY_PORT` | Optional | Where that proxy listens. Default: `3458`. Change it and the `providers` row must change with it. |
 | `OLLAMA_PROXY_MODEL` | Optional | Which Ollama model the proxy runs. Empty means `OLLAMA_CHAT_MODEL`. |
 | `GROQ_API_KEY` | Optional | Enables fast cloud-based Whisper transcription for voice messages. Free at [console.groq.com](https://console.groq.com). |
-| `TTS_PROVIDER` | Optional | `auto` \| `piper` \| `yandex` \| `kokoro` \| `openai` \| `groq` \| `none`. Default: `auto`. |
+| `TTS_PROVIDER` | Optional | `auto` \| `piper` \| `yandex` \| `none`. Default: `auto`. `kokoro`, `openai` and `groq` still work when named, but are being phased out. |
 | `PORT` | Optional | HTTP port for the MCP server and dashboard. Default: `3847`. |
 | `TELEGRAM_WEBHOOK_SECRET` | Conditional | Required in webhook mode (`TELEGRAM_TRANSPORT=webhook`). Generate: `openssl rand -hex 32`. |
-| `SUPERVISOR_CHAT_ID` | Optional | Telegram chat ID for supervisor alerts and skill curator summaries. |
+| `SUPERVISOR_CHAT_ID` | Optional | Telegram chat ID for supervisor alerts. |
 | `HOST_PROJECTS_DIR` | Optional | Directory on the host containing your project directories. Mounted read-only into Docker. Default: `$HOME/bots`. |
 | `KNOWLEDGE_BASE` | Optional | Path to a directory with an `AGENTS.md` catalog (enables `/skills` and `/rules` commands). |
 
@@ -177,7 +175,14 @@ bun cli.ts mcp-register
 
 This runs:
 ```bash
-claude mcp add --transport http -s user helyx http://localhost:3847/mcp
+claude mcp add-json -s user helyx '{
+  "type": "http",
+  "url": "http://localhost:3847/mcp",
+  "headers": {
+    "x-helyx-hook-token": "<contents of ~/.claude/helyx-hook-token on the server>",
+    "x-helyx-project": "${HELYX_PROJECT_PATH:-}"
+  }
+}'
 claude mcp add-json -s user helyx-channel '{"command":"bun","args":["/path/to/helyx/channel.ts"],...}'
 ```
 
@@ -256,6 +261,7 @@ helyx/
 │   ├── admin-daemon.ts       # Drains admin_commands table; executes host-side shell ops
 │   ├── run-cli.sh            # Auto-restart wrapper for Claude Code CLI in tmux
 │   ├── backup-db.sh          # Daily pg_dump + gzip + rotation (7 backups)
+│   ├── restore-db.sh         # Restore a backup, keeping the replaced database
 │   ├── save-session-facts.sh # Claude Code Stop hook; POSTs transcript to MCP API
 │   └── helyx.service         # systemd service unit
 │
@@ -265,7 +271,6 @@ helyx/
 ├── claude/                   # Multi-provider LLM API client (Anthropic/Google/OpenRouter/Ollama) + prompt composition
 ├── skills/                   # MCP skill definitions (Markdown)
 ├── cleanup/                  # Hourly maintenance jobs (log rotation, stale session cleanup)
-├── prompts/                  # LLM prompt templates for skill curation/distillation
 ├── tests/
 │   ├── unit/                 # 109 Bun unit test files
 │   └── e2e/                  # Playwright E2E (api + dashboard projects)
@@ -359,6 +364,7 @@ bun cleanup/runner.ts
 | Rebuild + restart Docker bot | `docker compose up -d --build bot` |
 | Follow bot logs | `docker compose logs bot -f --tail 50` |
 | Run DB backup | `helyx backup` |
+| Restore a DB backup | `helyx restore <file>` |
 | List active sessions | `helyx sessions` |
 | Show bot health | `helyx status` |
 | Re-register MCP servers | `helyx mcp-register` |

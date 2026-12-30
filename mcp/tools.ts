@@ -7,10 +7,7 @@ import { chunkText } from "../utils/chunk.ts";
 import { tryAutoLink } from "./pending-expects.ts";
 import { scanProjectKnowledge } from "../memory/project-scanner.ts";
 import { maybeAttachVoice } from "../utils/tts.ts";
-import { handleSkillView } from "../utils/skill-handlers.ts";
-import { distillSkill, listAgentSkills, approveSkill, rejectSkill, validateSkillInput } from "../utils/skill-distiller.ts";
-import { sendSkillApprovalMessage } from "../utils/skill-approval.ts";
-import { runCurator, getCuratorRuns } from "../utils/curator.ts";
+import { handleSkillView, listAgentSkills } from "../utils/skill-handlers.ts";
 import { validateReplyGate } from "../orchestrator/gate.ts";
 import { getForumChatId } from "../bot/forum-cache.ts";
 
@@ -200,7 +197,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: "skill_view",
-    description: "Load a skill and return its content with inline shell tokens expanded. Use this when you need to read a skill file that contains dynamic context via !`cmd` syntax.",
+    description: "Load a skill and return its content. Inline !`cmd` shell tokens are expanded for skill files on disk; in agent-created skills stored in the database they are returned as plain text and never run.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -210,55 +207,11 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
-    name: "propose_skill",
-    description: "Propose a new agent-created skill from session transcript. Distills the workflow into a SKILL.md and sends a Telegram approval message.",
-    inputSchema: {
-      type: "object" as const,
-      properties: {
-        name: { type: "string", description: "Suggested skill name (kebab-case)" },
-        description: { type: "string", description: "One-line description starting with 'Use when'" },
-        body: { type: "string", description: "SKILL.md body" },
-        transcript: { type: "string", description: "Session transcript for distillation" },
-      },
-      required: ["transcript"],
-    },
-  },
-  {
-    name: "save_skill",
-    description: "Approve or reject a proposed skill",
-    inputSchema: {
-      type: "object" as const,
-      properties: {
-        skill_id: { type: "number", description: "Skill ID from propose_skill response" },
-        approved: { type: "boolean", description: "Approve (true) or reject (false)" },
-      },
-      required: ["skill_id", "approved"],
-    },
-  },
-  {
     name: "list_agent_skills",
     description: "List all active agent-created skills",
     inputSchema: {
       type: "object" as const,
       properties: {},
-    },
-  },
-  {
-    name: "curator_run",
-    description: "Manually trigger a curator run to review agent-created skills",
-    inputSchema: {
-      type: "object" as const,
-      properties: {},
-    },
-  },
-  {
-    name: "curator_status",
-    description: "Get curator run history",
-    inputSchema: {
-      type: "object" as const,
-      properties: {
-        limit: { type: "number", description: "Number of runs to return (default 10)", default: 10 },
-      },
     },
   },
 ];
@@ -609,92 +562,10 @@ export async function executeTool(
       return text(await handleSkillView(args.name, { sql }));
     }
 
-    case "propose_skill": {
-      const clientId = args._clientId as string | undefined;
-      let sessionId = 0;
-      if (clientId) {
-        const sid = sessionManager.getSessionIdByClient(clientId);
-        if (sid !== undefined) sessionId = sid;
-      }
-      const chatId = String(args.chat_id ?? "cli");
-      const transcript = String(args.transcript ?? "");
-
-      const explicitName = args.name ? String(args.name) : "";
-      const explicitDesc = args.description ? String(args.description) : "";
-      const explicitBody = args.body ? String(args.body) : "";
-
-      if (explicitName && explicitDesc && explicitBody) {
-        const validation = validateSkillInput(explicitName, explicitDesc, explicitBody);
-        if (!validation.valid) {
-          return text(JSON.stringify({ success: false, errors: validation.errors.map((e) => e.message) }));
-        }
-        try {
-          const [row] = await sql`INSERT INTO agent_created_skills (name, description, body, status, source_session_id, source_chat_id) VALUES (${explicitName}, ${explicitDesc}, ${explicitBody}, 'proposed', ${sessionId}, ${chatId}) RETURNING id`;
-          const warnings = validation.warnings.map((w) => w.message);
-          await sendSkillApprovalMessage({
-            skillId: row.id,
-            name: explicitName,
-            description: explicitDesc,
-            body: explicitBody,
-            warnings,
-            chatId,
-          });
-          return text(JSON.stringify({ success: true, skill_id: row.id, name: explicitName, warnings }));
-        } catch (err) {
-          return text(JSON.stringify({ success: false, errors: [err instanceof Error ? err.message : String(err)] }));
-        }
-      }
-
-      if (!transcript) return text("transcript is required");
-      const result = await distillSkill(sessionId, chatId, transcript);
-      if (result.success && result.skillId !== undefined) {
-        await sendSkillApprovalMessage({
-          skillId: result.skillId,
-          name: result.name!,
-          description: result.description!,
-          body: result.body!,
-          warnings: result.warnings,
-          chatId,
-        });
-      }
-      return text(JSON.stringify(result));
-    }
-
-    case "save_skill": {
-      const skillId = Number(args.skill_id);
-      const approved = Boolean(args.approved);
-
-      if (approved) {
-        const ok = await approveSkill(skillId);
-        return text(JSON.stringify({ success: ok, action: "approved" }));
-      } else {
-        const ok = await rejectSkill(skillId);
-        return text(JSON.stringify({ success: ok, action: "rejected" }));
-      }
-    }
-
     case "list_agent_skills": {
-      const rows = await listAgentSkills();
+      const rows = await listAgentSkills(sql);
       const formatted = rows.map((r) => `${r.name}: ${r.description} (${r.status})`).join("\n");
       return text(formatted || "No active skills");
-    }
-
-    case "curator_run": {
-      const result = await runCurator();
-      return text(JSON.stringify({
-        status: result.status,
-        summary: result.summary,
-        skillsExamined: result.skillsExamined,
-        skillsPinned: result.skillsPinned,
-        skillsArchived: result.skillsArchived,
-      }));
-    }
-
-    case "curator_status": {
-      const limit = Number(args.limit ?? 10);
-      const rows = await getCuratorRuns(limit);
-      const formatted = rows.map((r) => `#${r.id} [${r.status}] ${r.started_at}: ${r.skills_examined} examined, ${r.skills_pinned} pinned, ${r.skills_archived} archived`).join("\n");
-      return text(formatted || "No curator runs");
     }
 
     default:

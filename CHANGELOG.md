@@ -17,6 +17,155 @@ container has no ffmpeg. Order: resident GigaAM, per-message engine (`GIGA_ASR_E
 Both are off until their variables are set. Tests pin them empty so the provider-order tests do not
 depend on a machine's `.env`.
 
+### feat: proof that Claude got a Telegram message
+
+`delivered` in `message_queue` only ever meant "written to Claude Code's pipe".
+The channel now looks for the message in Claude Code's own session transcript
+and records `seen_at` when it appears there, and `answered_at` on the first
+reply after that.
+
+- **⚡ now means Claude has the message.** Until then it keeps 👀, for example
+  while it waits behind a long turn.
+- **💯 goes to every message a reply answers**, not only to the last one sent.
+- The supervisor's "message re-sent" alert says whether Claude had received the
+  message.
+- `bun scripts/probe-channel-delivery.ts` checks that the transcript still
+  records messages this way. Run it after a Claude Code update if ⚡ stops
+  appearing.
+
+**Upgrade with `helyx full-restart`**: the bot applies the migration, the
+sessions pick up the channel.
+
+### fix: an unanswered question is re-sent once, not every ten minutes
+
+The supervisor looked for its "already re-sent" mark on a copy of the text that
+never carries it, so one unanswered question went to Claude again every ten
+minutes until it was half an hour old.
+
+### feat: review findings in Telegram, per project
+
+- The automatic review of a settled branch now posts a card with the findings
+  themselves: severity, file and line, and who reported them. **Fix** hands
+  them to the project's session, **Skip** dismisses them and keeps them out of
+  the next review of that branch, **Full report** sends the reviewers' answers
+  as a file.
+- Reviews run per project, each against its own trunk (`main`, `master` or
+  whatever the remote calls it). Turn projects on in `/reviewers_auto`. They are
+  off by default because the project's diff goes to every enabled reviewer; the
+  helyx checkout stays on, as before.
+- The card goes to the project's topic, or to the supervisor topic without one.
+
+**Upgrade with `helyx full-restart`**: the bot applies the migration and answers
+the buttons, the host's supervisor posts the cards.
+
+### feat: say when Claude Code changes version
+
+helyx relies on parts of Claude Code that can change in any release, and Claude
+Code updates itself. The first session started on a version this host has not
+run before now sends one message to the supervisor topic, with the command that
+puts the previous version back.
+
+`helyx setup` and `helyx mcp-register` put Claude Code on its `stable` update
+channel, about a week behind, with the installed version as the minimum. A
+channel you already chose is kept. **On an existing installation, run
+`helyx mcp-register` once.** See `docs/claude-code-versions.md`.
+
+### feat: a morning digest in the supervisor topic
+
+- Once a day, at 09:00 host time, one message says who is waiting for you and
+  what each project answered in the last 24 hours. Questions and permission
+  requests that timed out overnight count as waiting until you write to that
+  session. Set `MORNING_DIGEST_AT` to another time, or to `off`.
+- `/api/stats/claude-code` counts each API response once. Claude Code writes a
+  response as several transcript lines that repeat its usage, so token and cost
+  totals were too high. The digest shows no cost yet: output tokens in a
+  transcript can be a placeholder, and that is not solved here.
+
+### fix: keep text on this machine until it is meant to leave
+
+- A voice reply is checked for secrets before Groq or OpenRouter rewrites it for
+  speech, not only before a remote voice reads it. If the check finds something
+  or cannot run (`keryx` is not installed), the text is read as it is by the
+  local voice. `EXTERNAL_BOUNDARY_SCAN_ENABLED=false` turns the check off.
+- The Docker image now includes the `keryx` scanner that this check runs. The
+  container had none, so its checks always failed closed: remote voices and
+  auxiliary LLM calls made by the bot were withheld. They work again for text
+  that passes. The image grows by about 41 MB.
+- A private chat with no session selected asks you to choose one instead of
+  sending the message to the LLM. **To keep chatting with the LLM, send
+  `/standalone` once after upgrading.**
+- A file sent while its session restarts waits in the queue instead of going to
+  the LLM.
+
+### fix: findings of the December 2026 project review
+
+**Upgrade with `helyx full-restart`.** `/mcp` now requires a token, and the
+restart registers it for you. A laptop set up with `helyx remote` has to run it
+again.
+
+Access and permissions:
+
+- `/mcp` accepts only direct local connections that carry the installation's
+  token. The Cloudflare guide publishes only the paths Telegram needs.
+- `save_skill` is gone from both MCP servers. A proposed skill is approved in
+  Telegram, by the operator.
+- "Always" applies to one project instead of every project, and for Bash to
+  that exact command. **Rules saved earlier stay in force**: look for `Bash(*)`
+  in `~/.claude/settings.local.json` and in
+  `~/.claude/projects/*/settings.local.json` and remove it if you don't want it.
+- Sessions start without helyx's own credentials in their environment, and a
+  project's `.env` may set only API keys, `*_TOKEN` values and `ANTHROPIC_MODEL`.
+  Add other names to `HELYX_PROJECT_ENV_ALLOW` in helyx's `.env`.
+- `.env` and the generated channel config are readable by their owner only.
+
+Reliability:
+
+- Stop and Start no longer repeat messages that were already answered, and a
+  message claimed by a session that crashed is delivered again.
+- Supervisor checks cover every project instead of only those in the `bots`
+  tmux session.
+- A bot restart keeps permission requests that are still waiting for an answer.
+- The Mini App can answer permission requests again.
+- A session keeps running through a database outage and reconnects.
+
+Installing and data:
+
+- Re-running `install.sh` updates an installation made from a release tag, and
+  stops if it cannot.
+- Dependencies are locked: `bun.lock` is committed for all three packages.
+- `helyx restore <file>`; backups default to `~/backups/helyx` and no longer mix
+  `pg_dump` warnings into the dump.
+
+### chore: remove or switch off what is not used
+
+**Upgrade with `helyx full-restart`.** The tools below live in both the bot and
+the sessions. No table or saved skill is deleted.
+
+Skills:
+
+- `propose_skill`, `curator_run`, `curator_status` and the weekly curator are
+  gone. Old approval buttons only say so.
+- Loading a skill saved in the database no longer runs its inline shell and no
+  longer writes it to `~/.claude/skills`. Copies written earlier stay there:
+  look in `~/.claude/skills/agent-created/` and delete what you do not want.
+  Skill files you put on disk yourself still have their shell expanded.
+
+Voice:
+
+- `auto` speaks with Piper, then Yandex for Russian. **English without a Piper
+  voice is no longer spoken**; it used to fall back to Kokoro and Groq. Kokoro,
+  Groq and OpenAI still work when named in `TTS_PROVIDER`.
+- Replies are no longer rewritten by Groq or OpenRouter before they are spoken.
+  `TTS_LLM_NORMALIZE=true` brings that back.
+
+Dashboard and setup:
+
+- The desktop dashboard is hidden. `ENABLE_DESKTOP_DASHBOARD=true` brings it
+  back. The Mini App and the API are unchanged, so this is not a security
+  control.
+- Setup no longer requires an LLM key, and offers only Piper and Yandex voices.
+- `.metaproject` stays out of the Docker image, except the scanner's policy file.
+
 ## v1.59.1
 
 ### fix(channel): the response guard's stuck cap assumed every provider streams

@@ -91,7 +91,7 @@ const EnvSchema = z.object({
   WHISPER_URL: z.string().default("http://localhost:9000"),
 
   // TTS provider selection
-  // "auto"   — Piper → Yandex → Groq (Russian), Kokoro → Groq (English)
+  // "auto"   — Piper → Yandex (Russian), Piper (English)
   // "piper"  — local Piper only
   // "yandex" — Yandex SpeechKit only
   // "kokoro" — local Kokoro only
@@ -99,7 +99,16 @@ const EnvSchema = z.object({
   // "groq"   — Groq Orpheus only (English)
   // "giga"   — GigaEdge (Sber) Russian voice first, then the auto chain
   // "none"   — TTS disabled
+  // kokoro, openai and groq are on their way out: they work only when named
+  // here, "auto" never reaches them and the setup wizard does not offer them.
   TTS_PROVIDER: z.enum(["auto", "piper", "yandex", "kokoro", "openai", "groq", "giga", "none"]).default("auto"),
+
+  // Rewrite a reply with a remote LLM before it is spoken. Off by default: it
+  // sends the text of every spoken reply to Groq or OpenRouter.
+  TTS_LLM_NORMALIZE: z
+    .string()
+    .default("false")
+    .transform((s) => s === "true"),
 
   // Yandex SpeechKit TTS
   YANDEX_API_KEY: z.string().default(""),
@@ -170,6 +179,14 @@ const EnvSchema = z.object({
     .default("true")
     .transform((s) => s !== "false"),
 
+  // The desktop dashboard's pages at `/`, hidden by default. The Mini App at
+  // /webapp/ and the API are governed by ENABLE_DASHBOARD alone, so this saves
+  // upkeep and is not a security control.
+  ENABLE_DESKTOP_DASHBOARD: z
+    .string()
+    .default("false")
+    .transform((s) => s === "true"),
+
   // External boundary scan (adoption area A1). Master switch and per-scan
   // wall-clock budget for `keryx security check-output` on the five crossings to
   // services the operator does not control. The operator channel is never
@@ -205,6 +222,7 @@ export const CONFIG = {
   // Deployment
   HELYX_PROFILE: env.HELYX_PROFILE,
   ENABLE_DASHBOARD: env.ENABLE_DASHBOARD,
+  ENABLE_DESKTOP_DASHBOARD: env.ENABLE_DESKTOP_DASHBOARD,
 
   // External boundary scan (A1)
   EXTERNAL_BOUNDARY_SCAN_ENABLED: env.EXTERNAL_BOUNDARY_SCAN_ENABLED,
@@ -274,6 +292,7 @@ export const CONFIG = {
 
   // TTS
   TTS_PROVIDER: env.TTS_PROVIDER,
+  TTS_LLM_NORMALIZE: env.TTS_LLM_NORMALIZE,
   YANDEX_API_KEY: env.YANDEX_API_KEY,
   YANDEX_FOLDER_ID: env.YANDEX_FOLDER_ID,
   YANDEX_VOICE: env.YANDEX_VOICE,

@@ -38,11 +38,12 @@ This project handles sensitive data. When deploying, please ensure:
 - **`ALLOWED_USERS`** is set to restrict bot access to authorized Telegram users only
 - **Database** is not exposed to the public network
 - **Webhook secret** (`TELEGRAM_WEBHOOK_SECRET`) is set when using webhook transport
+- **Claude Code sessions** run as your user. helyx's own credentials are kept out of their environment, but the files that hold them are still readable by that user; do not run projects you do not trust
 - **API keys** (Anthropic, OpenRouter, Google AI, Groq) are kept private
 - **Dashboard authentication** uses Telegram Login Widget — only `ALLOWED_USERS` can access
 - **JWT secret** is derived from bot token by default; set `JWT_SECRET` for a separate signing key
 - **CSRF protection** is enabled via Origin header validation on state-changing requests
-- **MCP endpoint** (`/mcp`) is restricted to local/Docker network connections
+- **MCP endpoint** (`/mcp`) accepts only direct connections from this machine or the Docker network that carry the installation's token (`~/.claude/helyx-hook-token`); requests that came through a proxy or tunnel are refused. When you publish the bot through a tunnel, publish only `/telegram/webhook` and, if you use it, the Mini App
 - **Request body limits** are enforced (1MB for dashboard API, 5MB for MCP)
 
 ## Scope

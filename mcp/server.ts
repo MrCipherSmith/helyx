@@ -14,7 +14,7 @@ import { CONFIG } from "../config.ts";
 import { sql } from "../memory/db.ts";
 import { parseHookInput, denyWithAnswers, denyOnTimeout, ANSWER_TIMEOUT_MS, type Answer } from "../utils/ask-question.ts";
 
-import { readOrCreateToken, tokenMatches } from "../utils/hook-token.ts";
+import { HOOK_TOKEN_HEADER, readOrCreateToken, tokenMatches } from "../utils/hook-token.ts";
 import { summaryFor } from "../utils/turn-summary.ts";
 import { maybeAttachVoiceRaw } from "../utils/tts.ts";
 import { existsSync, readFileSync, writeFileSync, chmodSync } from "fs";
@@ -60,7 +60,26 @@ async function isAuthenticated(req: IncomingMessage): Promise<boolean> {
   return (await verifyJwt(token)) !== null;
 }
 
+/**
+ * Headers a tunnel or reverse proxy adds to what it forwards.
+ *
+ * cloudflared and nginx on this host reach the bot from loopback or the bridge
+ * gateway, so by address alone a request from the internet is
+ * indistinguishable from the CLI. None of helyx's own local callers send
+ * these, so their presence means the request started somewhere else.
+ */
+const FORWARDING_HEADERS = [
+  "forwarded",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-real-ip",
+  "cf-connecting-ip",
+  "cf-ray",
+  "true-client-ip",
+] as const;
+
 export function isLocalRequest(req: IncomingMessage): boolean {
+  if (FORWARDING_HEADERS.some((name) => req.headers?.[name] !== undefined)) return false;
   const raw = req.socket.remoteAddress ?? "";
   if (raw === "127.0.0.1" || raw === "::1" || raw === "::ffff:127.0.0.1" || raw === "") return true;
   // Normalize IPv4-mapped IPv6
@@ -209,7 +228,7 @@ function registerTools(server: McpServer, bot: Bot | null, getClientId?: () => s
 
   server.tool(
     "skill_view",
-    "Load a skill and return its content with inline shell tokens expanded. Use this when you need to read a skill file that contains dynamic context via !`cmd` syntax.",
+    "Load a skill and return its content. Inline !`cmd` shell tokens are expanded for skill files on disk; in agent-created skills stored in the database they are returned as plain text and never run.",
     {
       name: z.string().describe("Skill name (kebab-case, e.g. 'git-state')"),
     },
@@ -217,47 +236,10 @@ function registerTools(server: McpServer, bot: Bot | null, getClientId?: () => s
   );
 
   server.tool(
-    "propose_skill",
-    "Propose a new agent-created skill from session transcript. Distills the workflow into a SKILL.md and sends a Telegram approval message.",
-    {
-      name: z.string().optional().describe("Suggested skill name (kebab-case)"),
-      description: z.string().optional().describe("One-line description starting with 'Use when'"),
-      body: z.string().optional().describe("SKILL.md body"),
-      transcript: z.string().describe("Session transcript for distillation"),
-      chat_id: z.string().optional().describe("Telegram chat ID for approval message"),
-    },
-    async (args) => exec("propose_skill", args),
-  );
-
-  server.tool(
-    "save_skill",
-    "Approve or reject a proposed skill",
-    {
-      skill_id: z.number().describe("Skill ID from propose_skill response"),
-      approved: z.boolean().describe("Approve (true) or reject (false)"),
-    },
-    async (args) => exec("save_skill", args),
-  );
-
-  server.tool(
     "list_agent_skills",
     "List all active agent-created skills",
     {},
     async (args) => exec("list_agent_skills", args),
-  );
-
-  server.tool(
-    "curator_run",
-    "Manually trigger a curator run to review agent-created skills",
-    {},
-    async (args) => exec("curator_run", args),
-  );
-
-  server.tool(
-    "curator_status",
-    "Get curator run history",
-    { limit: z.number().optional().describe("Number of runs to return (default 10)") },
-    async (args) => exec("curator_status", args),
   );
 }
 
@@ -663,7 +645,7 @@ export async function handleMcpRequest(
     // minutes, while isLocalRequest trusts every container on the Docker
     // network. The shared secret narrows that to whoever can read
     // ~/.claude/helyx-hook-token.
-    if (!isLocalRequest(req) || !tokenMatches(mcpDeps.hookToken, req.headers["x-helyx-hook-token"])) {
+    if (!isLocalRequest(req) || !tokenMatches(mcpDeps.hookToken, req.headers[HOOK_TOKEN_HEADER])) {
       res.writeHead(403, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Forbidden" }));
       return;
@@ -952,13 +934,18 @@ export async function handleMcpRequest(
     return;
   }
 
-  // MCP endpoint: loopback + Docker bridge only — no JWT.
-  // Intentional: Claude Code CLI connects from localhost or the Docker bridge
-  // (172.16–31.x.x). External JWT auth would break CLI auto-connect. If the
-  // port is ever exposed beyond localhost, add token auth here.
+  // MCP endpoint: local callers only, and only with this installation's token.
+  // The address alone is not enough — a tunnel, a peer container or any other
+  // process on the bridge shares it, and the tools behind this route can act on
+  // the host. `helyx mcp-register` puts the token into the CLI's registration.
   if (!isLocalRequest(req)) {
     res.writeHead(403);
     res.end("Forbidden");
+    return;
+  }
+  if (!tokenMatches(mcpDeps.hookToken, req.headers[HOOK_TOKEN_HEADER])) {
+    res.writeHead(403);
+    res.end("Forbidden: missing or wrong helyx token. Run `helyx mcp-register`, then restart Claude Code.");
     return;
   }
 

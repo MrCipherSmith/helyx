@@ -335,8 +335,10 @@ export function pickMode(reports: ReviewerReport[]): "external" | "self" {
  * asked anything. Extracted so a test can read the argv without a CLI on the
  * machine — the shape of this call is precisely what went wrong.
  */
-export function codexArgv(model: string, prompt: string): string[] {
-  return ["npx", "@openai/codex", "exec", "-m", model, prompt];
+export function codexArgv(model: string, prompt: string, cwd?: string): string[] {
+  // `-C` rather than the spawn's own directory: `npx` resolves from where it
+  // starts, and a reviewed project must not get to supply the reviewer.
+  return ["npx", "@openai/codex", "exec", "-m", model, ...(cwd ? ["-C", cwd] : []), prompt];
 }
 
 /**
@@ -482,12 +484,13 @@ export async function callCodexReview(
   reviewer: Reviewer,
   prompt: string,
   spawn: SpawnCodex = spawnCodex,
+  cwd?: string,
 ): Promise<ReviewerReport> {
   const model = reviewer.model || process.env.CODEX_MODEL || "gpt-5.6-sol";
   const fail = (error: string): ReviewerReport => ({ reviewerId: reviewer.id, label: "Codex", model, ok: false, error });
   const sent = `${CODEX_DIRECTIVE}\n\n${prompt}`;
   try {
-    const { stdout, stderr, exitCode } = await spawn(codexArgv(model, sent));
+    const { stdout, stderr, exitCode } = await spawn(codexArgv(model, sent, cwd));
     const out = stripAnsi(stdout).trim();
     // Stripped against what was actually sent, echo and all.
     const failure = classifyCodexFailure(exitCode, out, stripAnsi(stderr), sent);
@@ -736,10 +739,13 @@ export function classifyClaudeFailure(exitCode: number, stdout: string, stderr: 
 export type SpawnClaude = (
   argv: string[],
   env: NodeJS.ProcessEnv,
+  /** The project under review; the caller's own directory when unset. */
+  cwd?: string,
 ) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
 
-const spawnClaude: SpawnClaude = async (argv, env) => {
+const spawnClaude: SpawnClaude = async (argv, env, cwd) => {
   const proc = Bun.spawn(argv, {
+    cwd,
     // The CLI waits on an inherited stdin the same way Codex does, and nothing
     // here has anything to send it.
     stdin: "ignore",
@@ -784,6 +790,7 @@ export async function callClaudeReview(
   prompt: string,
   spawn: SpawnClaude = spawnClaude,
   which: WhichClaude = () => Bun.which("claude"),
+  cwd?: string,
 ): Promise<ReviewerReport> {
   const model = reviewer.model || CLAUDE_DEFAULT_MODEL;
   const fail = (error: string): ReviewerReport => ({ reviewerId: reviewer.id, label: "Claude", model, ok: false, error });
@@ -797,7 +804,7 @@ export async function callClaudeReview(
     return fail("unavailable: the claude CLI is not installed in this environment (host-only reviewer)");
   }
   try {
-    const { stdout, stderr, exitCode } = await spawn(claudeArgv(model, sent), claudeEnv());
+    const { stdout, stderr, exitCode } = await spawn(claudeArgv(model, sent), claudeEnv(), cwd);
     const out = stripAnsi(stdout).trim();
     const failure = classifyClaudeFailure(exitCode, out, stripAnsi(stderr));
     if (failure) return fail(failure);
@@ -1016,9 +1023,9 @@ export function buildReviewPrompt(
 /** What `runReviewers` needs from git, so a test can be git. */
 export type ReadDiff = () => Promise<string>;
 
-async function run(argv: string[]): Promise<string> {
+async function run(argv: string[], cwd?: string): Promise<string> {
   try {
-    const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn(argv, { cwd, stdout: "pipe", stderr: "pipe" });
     const [out, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     return exitCode === 0 ? out : "";
   } catch {
@@ -1035,16 +1042,52 @@ async function run(argv: string[]): Promise<string> {
  * so including it spends the reviewer's attention and the diff budget on prose
  * the reviewer was not asked about.
  */
-export const gitReviewDiff: ReadDiff = async () => {
-  const untracked = await untrackedDiff();
-  for (const trunk of ["origin/main", "main"]) {
-    const base = (await run(["git", "merge-base", "HEAD", trunk])).trim();
+export const gitReviewDiff: ReadDiff = () => projectReviewDiff();
+
+/** `gitReviewDiff` for a named project directory; the process's own when unset. */
+export async function projectReviewDiff(cwd?: string): Promise<string> {
+  const untracked = await untrackedDiff(cwd);
+  for (const trunk of await trunkRefs(cwd)) {
+    const base = (await run(["git", "merge-base", "HEAD", trunk], cwd)).trim();
     if (!base) continue;
-    const tracked = await run(["git", "diff", base, "--", ".", ":!.metaproject"]);
-    if (tracked.trim() || untracked.trim()) return `${tracked}${untracked}`;
+    const tracked = await run(["git", "diff", base, "--", ".", ":!.metaproject"], cwd);
+    // The first base that resolves is the answer, even when nothing changed
+    // since. Trying the next ref instead would compare a merged branch with a
+    // local trunk nobody has pulled, and review what is already merged.
+    return `${tracked}${untracked}`;
   }
   return untracked;
-};
+}
+
+/** What the remote calls its default branch, or "" when the clone does not say. */
+async function remoteHead(cwd?: string): Promise<string> {
+  return (await run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd)).trim();
+}
+
+/**
+ * The refs a branch may have left the trunk from, best first.
+ *
+ * Not every project calls its trunk `main`. When the remote says what it is,
+ * that is the whole answer: falling through to some other long-lived branch
+ * would review everything between the two.
+ */
+async function trunkRefs(cwd?: string): Promise<string[]> {
+  const remote = await remoteHead(cwd);
+  if (remote) return [remote, remote.replace(/^origin\//, "")];
+  for (const name of ["main", "master"]) {
+    const refs: string[] = [];
+    for (const ref of [`origin/${name}`, name]) {
+      if ((await run(["git", "rev-parse", "--verify", "--quiet", ref], cwd)).trim()) refs.push(ref);
+    }
+    if (refs.length > 0) return refs;
+  }
+  return [];
+}
+
+/** The project's default branch by its local name, `main` when nothing says otherwise. */
+export async function defaultBranchOf(cwd?: string): Promise<string> {
+  return ((await trunkRefs(cwd))[0] ?? "main").replace(/^origin\//, "");
+}
 
 /**
  * New files that git has not been told about yet, as a diff.
@@ -1058,25 +1101,25 @@ export const gitReviewDiff: ReadDiff = async () => {
  * `--no-index` against `/dev/null` produces the same shape git would produce
  * once the file were added, so the reviewer sees one consistent document.
  */
-async function untrackedDiff(): Promise<string> {
+async function untrackedDiff(cwd?: string): Promise<string> {
   const listing = await run([
     "git", "ls-files", "--others", "--exclude-standard", "--", ".", ":!.metaproject",
-  ]);
+  ], cwd);
   const paths = listing.split("\n").map((p) => p.trim()).filter(Boolean);
 
   let out = "";
   for (const path of paths) {
     // Exits 1 when the files differ, which is always — `run` returns "" on a
     // non-zero exit, so this one is spawned directly.
-    const diff = await runAllowingDifference(["git", "diff", "--no-index", "--", "/dev/null", path]);
+    const diff = await runAllowingDifference(["git", "diff", "--no-index", "--", "/dev/null", path], cwd);
     out += diff;
   }
   return out;
 }
 
-async function runAllowingDifference(argv: string[]): Promise<string> {
+async function runAllowingDifference(argv: string[], cwd?: string): Promise<string> {
   try {
-    const proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn(argv, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [text] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     return text;
   } catch {
@@ -1151,12 +1194,12 @@ export function budgetFor(reviewer: Reviewer): number {
   return reviewer.kind === "provider" ? REVIEW_DIFF_BUDGET_BYTES_PROVIDER : REVIEW_DIFF_BUDGET_BYTES;
 }
 
-async function runOne(reviewer: Reviewer, prompt: string): Promise<ReviewerReport> {
+async function runOne(reviewer: Reviewer, prompt: string, cwd?: string): Promise<ReviewerReport> {
   switch (reviewer.kind) {
     case "codex":
-      return callCodexReview(reviewer, prompt);
+      return callCodexReview(reviewer, prompt, undefined, cwd);
     case "claude":
-      return callClaudeReview(reviewer, prompt);
+      return callClaudeReview(reviewer, prompt, undefined, undefined, cwd);
     case "provider":
       return callProviderReview(reviewer, prompt);
     default:
@@ -1230,6 +1273,8 @@ async function guardReportInbound(report: ReviewerReport): Promise<ReviewerRepor
 export async function runReviewers(
   request: string,
   readDiff: ReadDiff = gitReviewDiff,
+  /** Where the CLI reviewers read the surrounding code; must match the diff. */
+  cwd?: string,
 ): Promise<ReviewRunResult> {
   const reviewers = (await getReviewers()).filter((r) => r.enabled);
   if (reviewers.length === 0) return { mode: "self", reports: [] };
@@ -1257,7 +1302,7 @@ export async function runReviewers(
   }
 
   const settled = await Promise.allSettled(
-    reviewers.map((r) => runOne(r, buildReviewPrompt(request, diff, budgetFor(r)))),
+    reviewers.map((r) => runOne(r, buildReviewPrompt(request, diff, budgetFor(r)), cwd)),
   );
   const rawReports = settled.map((s, i) =>
     s.status === "fulfilled"

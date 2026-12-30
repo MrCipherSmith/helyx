@@ -13,7 +13,13 @@ dashboard/webapp/dist
 .env.*
 !.env.example
 .git
+.mcp.json
+.helyx-channel.mcp.json
 .claude
+# Agent working notes. Only the scanner's policy is read at runtime: keryx looks
+# for it under the current directory.
+.metaproject/*
+!.metaproject/security.config.json
 *.log
 downloads
 docs
@@ -30,3 +36,7 @@ piper/voices
 # Local run artifacts — no reason to ship.
 logs
 graphify-out
+
+# keryx's per-install signing key and state. Generated at runtime; a locally
+# built image must not carry the host's.
+.metaproject/data/security/raw

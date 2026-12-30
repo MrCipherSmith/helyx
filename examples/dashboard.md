@@ -1,6 +1,6 @@
 # Dashboard
 
-Web dashboard for monitoring and managing your Helyx instance. Access it at `http://localhost:3847` (or your configured domain).
+The desktop dashboard is hidden by default. Set `ENABLE_DESKTOP_DASHBOARD=true` in `.env` and restart the bot to serve it at `http://localhost:3847` (or your configured domain). The Telegram Mini App does not depend on it.
 
 Authentication via Telegram Login Widget — only users listed in `ALLOWED_USERS` can access.
 

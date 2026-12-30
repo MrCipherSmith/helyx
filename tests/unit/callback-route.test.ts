@@ -18,11 +18,11 @@ const EXAMPLES: readonly (readonly [data: string, route: CallbackRoute])[] = [
   ["perm:allow:42", "permission"],
   ["ask:a1b2:0:1", "question"],
   ["switch:7", "switch"],
-  ["skill:save:deploy", "skill-approval"],
-  ["skill:reject:deploy", "skill-approval"],
-  ["skill:editname:deploy", "skill-approval"],
-  ["cur:approve:12", "curator-approval"],
-  ["cur:skip:12", "curator-approval"],
+  ["skill:save:deploy", "retired"],
+  ["skill:reject:deploy", "retired"],
+  ["skill:editname:deploy", "retired"],
+  ["cur:approve:12", "retired"],
+  ["cur:skip:12", "retired"],
   ["skill:deploy", "tool"],
   ["cmd:review", "tool"],
   ["set_model:opus", "set-model"],
@@ -43,6 +43,7 @@ const EXAMPLES: readonly (readonly [data: string, route: CallbackRoute])[] = [
   ["tmuxlog:helyx", "tmux-log"],
   ["now:ask", "now"],
   ["grant:go:g_7f3c1a9e42b85d06", "restart-grant"],
+  ["rev:fix:3", "review-card"],
 ];
 
 describe("routing a callback", () => {
@@ -56,10 +57,10 @@ describe("routing a callback", () => {
 
   test("a save is not a tool launch", () => {
     // The one ordering that carries weight. `skill:` would swallow all three
-    // of these, and the operator's [Save] would open the skill instead.
-    expect(routeCallback("skill:save:x")).toBe("skill-approval");
-    expect(routeCallback("skill:reject:x")).toBe("skill-approval");
-    expect(routeCallback("skill:editname:x")).toBe("skill-approval");
+    // of these, and the operator's [Save] on an old proposal would open a skill instead.
+    expect(routeCallback("skill:save:x")).toBe("retired");
+    expect(routeCallback("skill:reject:x")).toBe("retired");
+    expect(routeCallback("skill:editname:x")).toBe("retired");
     expect(routeCallback("skill:x")).toBe("tool");
   });
 
